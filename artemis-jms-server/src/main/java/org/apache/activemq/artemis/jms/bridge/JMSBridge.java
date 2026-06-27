@@ -104,6 +104,10 @@ public interface JMSBridge extends ActiveMQComponent {
 
    void setUseMaskedPassword(boolean maskPassword);
 
+   boolean isSkipInvalidProperty();
+
+   void setSkipInvalidProperty(boolean maskPassword);
+
    String getPasswordCodec();
 
    void setPasswordCodec(String codec);

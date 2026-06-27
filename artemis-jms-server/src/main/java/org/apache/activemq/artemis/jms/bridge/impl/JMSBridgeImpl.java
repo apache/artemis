@@ -21,6 +21,7 @@ import javax.jms.ConnectionFactory;
 import javax.jms.Destination;
 import javax.jms.ExceptionListener;
 import javax.jms.JMSException;
+import javax.jms.JMSRuntimeException;
 import javax.jms.Message;
 import javax.jms.MessageConsumer;
 import javax.jms.MessageProducer;
@@ -44,6 +45,8 @@ import java.util.LinkedList;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -86,6 +89,10 @@ public final class JMSBridgeImpl implements JMSBridge {
    private static final int TEN_YEARS = 60 * 60 * 24 * 365 * 10; // in ms
 
    private static final long DEFAULT_FAILOVER_TIMEOUT = 60 * 1000;
+
+   private static final int MAX_LOGGED_SKIPPED_PROPERTIES = 100;
+
+   private final Set<String> loggedSkippedProperties = ConcurrentHashMap.newKeySet();
 
    private final Object lock = new Object();
 
@@ -180,6 +187,8 @@ public final class JMSBridgeImpl implements JMSBridge {
 
    private Boolean useMaskedPassword;
 
+   private Boolean skipInvalidProperty;
+
    private String passwordCodec;
 
    private long failoverTimeout;
@@ -267,6 +276,30 @@ public final class JMSBridgeImpl implements JMSBridge {
                         final MBeanServer mbeanServer,
                         final String objectName,
                         final long failoverTimeout) {
+      this(sourceCff, targetCff, sourceDestinationFactory, targetDestinationFactory, sourceUsername, sourcePassword, targetUsername, targetPassword, selector, failureRetryInterval, maxRetries, qosMode, maxBatchSize, maxBatchTime, subName, clientID, addMessageIDInHeader, mbeanServer, objectName, failoverTimeout, false);
+   }
+
+   public JMSBridgeImpl(final ConnectionFactoryFactory sourceCff,
+                        final ConnectionFactoryFactory targetCff,
+                        final DestinationFactory sourceDestinationFactory,
+                        final DestinationFactory targetDestinationFactory,
+                        final String sourceUsername,
+                        final String sourcePassword,
+                        final String targetUsername,
+                        final String targetPassword,
+                        final String selector,
+                        final long failureRetryInterval,
+                        final int maxRetries,
+                        final QualityOfServiceMode qosMode,
+                        final int maxBatchSize,
+                        final long maxBatchTime,
+                        final String subName,
+                        final String clientID,
+                        final boolean addMessageIDInHeader,
+                        final MBeanServer mbeanServer,
+                        final String objectName,
+                        final long failoverTimeout,
+                        final boolean skipInvalidProperty) {
       this();
 
       this.sourceCff = sourceCff;
@@ -304,6 +337,8 @@ public final class JMSBridgeImpl implements JMSBridge {
       this.addMessageIDInHeader = addMessageIDInHeader;
 
       this.failoverTimeout = failoverTimeout;
+
+      this.skipInvalidProperty = skipInvalidProperty;
 
       checkParams();
 
@@ -600,6 +635,9 @@ public final class JMSBridgeImpl implements JMSBridge {
                logger.trace("Clearing up messages before stopping...");
                messages.clear();
             }
+
+            // reset so a subsequent run reports skipped properties again
+            loggedSkippedProperties.clear();
 
             logger.trace("Stopped {}", this);
          } finally {
@@ -1567,7 +1605,7 @@ public final class JMSBridgeImpl implements JMSBridge {
       // distributed request/response
       logger.trace("Adding old message id in Message header");
 
-      JMSBridgeImpl.copyProperties(msg);
+      copyProperties(msg);
 
       String val = null;
 
@@ -1591,7 +1629,7 @@ public final class JMSBridgeImpl implements JMSBridge {
     * calling clearProperties, so we need to save and re-add all the old properties so we
     * don't lose them!!
     */
-   private static void copyProperties(final Message msg) throws JMSException {
+   private void copyProperties(final Message msg) throws JMSException {
       Enumeration<String> en = msg.getPropertyNames();
 
       Map<String, Object> oldProps = null;
@@ -1617,7 +1655,21 @@ public final class JMSBridgeImpl implements JMSBridge {
 
             if (val instanceof byte[] == false) {
                //Can't set byte[] array props through the JMS API - if we're bridging an Apache Artemis message it might have such props
-               msg.setObjectProperty(propName, entry.getValue());
+               try {
+                  msg.setObjectProperty(propName, entry.getValue());
+               } catch (JMSRuntimeException | IllegalArgumentException e) {
+                  if (skipInvalidProperty) {
+                     // warn once per property name; a bridge forwarding converted messages would otherwise
+                     // emit the same warning for every message it handles
+                     if (loggedSkippedProperties.size() < MAX_LOGGED_SKIPPED_PROPERTIES && loggedSkippedProperties.add(propName)) {
+                        ActiveMQJMSBridgeLogger.LOGGER.skippingProperty(bridgeName, propName, e.getMessage());
+                     } else {
+                        logger.debug("JMS bridge {} skipping property {} which it failed to set: {}", bridgeName, propName, e.getMessage());
+                     }
+                  } else {
+                     throw e;
+                  }
+               }
             } else if (msg instanceof ActiveMQMessage activeMQMessage) {
                activeMQMessage.getCoreMessage().putBytesProperty(propName, (byte[]) val);
             }
@@ -1960,6 +2012,16 @@ public final class JMSBridgeImpl implements JMSBridge {
    @Override
    public void setUseMaskedPassword(boolean maskPassword) {
       this.useMaskedPassword = maskPassword;
+   }
+
+   @Override
+   public boolean isSkipInvalidProperty() {
+      return skipInvalidProperty;
+   }
+
+   @Override
+   public void setSkipInvalidProperty(boolean skipInvalidProperty) {
+      this.skipInvalidProperty = skipInvalidProperty;
    }
 
    @Override
