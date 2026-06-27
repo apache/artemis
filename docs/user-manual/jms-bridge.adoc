@@ -137,10 +137,10 @@ This enables a distributed request-response pattern to be used
 +
 [NOTE]
 ====
-
-
 when you receive the message you can send back a response using the correlation id of the first message id, so when the original sender gets it back it will be able to correlate it.
 ====
++
+See also <<Skipped Message Properties>> for details about a problem which can arise when using `true` here.
 
 * MBean Server
 +
@@ -168,6 +168,28 @@ Again, similarly, these are used to create or lookup up the destinations.
 In the configuration example above, we have used the default that looks up the destination using JNDI.
 
 A new implementation can be provided by implementing `org.apache.activemq.artemis.jms.bridge.DestinationFactory` interface.
+
+== Skipped Message Properties
+
+When Add MessageID In Header is `true` the bridge copies the properties of each source message onto the message it sends to the target.
+It does this through the JMS API, which means a property whose name is not a valid Java identifier cannot be copied.
+A property whose name is not a valid Java identifier can exist on a message that was sent via a protocol or an API that doesn't have the same property name restrictions as JMS (e.g. MQTT, AMQP, etc.).
+
+By default, the bridge will fail to send such a message.
+However, this behavior can be changed using the Skip Invalid Property parameter.
+When `true`, rather than failing the message, the bridge skips any property it cannot set and forwards the message with its remaining properties intact.
+Each skipped property is logged:
+
+----
+AMQ344003: JMS bridge <bridge-name> skipping property <property-name> which it failed to set: ...
+----
+
+In many circumstances the same property name appears on every message a bridge handles, so this is logged at `WARN` only the first time the bridge encounters that name.
+Later occurrences of an already-reported name are logged at `DEBUG` instead to keep the log readable.
+Enable `DEBUG` logging on `org.apache.activemq.artemis.jms.bridge.impl.JMSBridgeImpl` to see every occurrence.
+
+A bridge will report at most 100 distinct property names per run.
+Beyond that, skipped properties are only logged at `DEBUG`.
 
 == Quality Of Service
 
