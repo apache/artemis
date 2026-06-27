@@ -169,6 +169,25 @@ In the configuration example above, we have used the default that looks up the d
 
 A new implementation can be provided by implementing `org.apache.activemq.artemis.jms.bridge.DestinationFactory` interface.
 
+== Skipped Message Properties
+
+The bridge copies the properties of each source message onto the message it sends to the target.
+It does this through the JMS API, which means a property whose name is not a valid Java identifier cannot be copied.
+
+Rather than failing the message, the bridge skips any property it cannot set and forwards the message with its remaining properties intact.
+Each skipped property is logged:
+
+----
+AMQ344003: JMS bridge <bridge-name> skipping property <property-name> which it failed to set: ...
+----
+
+In many circumstances the same property name appears on every message a bridge handles, so this is logged at `WARN` only the first time the bridge encounters that name.
+Later occurrences of an already-reported name are logged at `DEBUG` instead to keep the log readable.
+Enable `DEBUG` logging on `org.apache.activemq.artemis.jms.bridge.impl.JMSBridgeImpl` to see every occurrence.
+
+A bridge will report at most 100 distinct property names per run.
+Beyond that, skipped properties are only logged at `DEBUG`.
+
 == Quality Of Service
 
 The quality of service modes used by the bridge are described here in more detail.
