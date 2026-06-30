@@ -19,9 +19,11 @@ package org.apache.activemq.artemis.core.management.impl.view;
 import org.apache.activemq.artemis.core.management.impl.view.predicate.PredicateFilterPart;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -116,48 +118,86 @@ public abstract class ActiveMQAbstractView<T, V extends PredicateFilterPart<T>> 
    }
 
    public List<T> getPagedResult(int page, int pageSize) {
-      List<T> builder = new ArrayList<>();
-      final int start;
-      final int end;
-      if (page == -1 || pageSize == -1) {
-         start = 0;
-         end = collection.size();
-      } else {
-         start = (page - 1) * pageSize;
-         end = Math.min(page * pageSize, collection.size());
+      if (collection == null || collection.isEmpty()) {
+         return List.of();
       }
-      int i = 0;
-      for (T e : collection.stream().sorted(getComparator()).collect(Collectors.toList())) {
-         if (i >= start && i < end) {
-            builder.add(e);
+
+      List<T> collectionList = new ArrayList<>(collection);
+
+      //pre-compute fields once per element
+      Map<Object, Object> fieldCache = new IdentityHashMap<>(collectionList.size());
+      for (T item : collectionList) {
+         if (item != null) {
+            try {
+               Object fieldValue = getField(item, sortField);
+               fieldCache.put(item, fieldValue);
+            } catch (Exception e) {
+               //swallow exception and continue
+            }
          }
-         i++;
       }
-      return Collections.unmodifiableList(builder);
+
+      boolean sortOrderDescending = DESCENDING.equalsIgnoreCase(sortOrder);
+
+      Comparator<T> cachedComparator = (left, right) -> {
+         Object leftValue = fieldCache.get(left);
+         Object rightValue = fieldCache.get(right);
+
+         if (leftValue == rightValue) {
+            return 0;
+         }
+         // push nulls to bottom of the list
+         if (leftValue == null) {
+            return 1;
+         }
+         if (rightValue == null) {
+            return -1;
+         }
+
+         return sortOrderDescending ? compareValues(rightValue, leftValue) : compareValues(leftValue, rightValue);
+      };
+
+      try {
+         collectionList.sort(cachedComparator);
+      } catch (Exception e) {
+         //return unsorted list on exception
+         collectionList = new ArrayList<>(collection);
+      }
+
+      if (page == -1 || pageSize == -1) {
+         return Collections.unmodifiableList(collectionList);
+      }
+
+      int start = (page - 1) * pageSize;
+      int end = Math.min(page * pageSize, collectionList.size());
+      if (start < 0 || start >= end) {
+         return List.of();
+      }
+
+      return Collections.unmodifiableList(collectionList.subList(start, end));
+   }
+
+   @SuppressWarnings("unchecked")
+   private static int compareValues(Object leftValue, Object rightValue) {
+      Class<?> leftClass = leftValue.getClass();
+      Class<?> rightClass = rightValue.getClass();
+      if (leftClass == rightClass) {
+         if (leftValue instanceof Comparable l && rightValue instanceof Comparable) {
+            return l.compareTo(rightValue);
+         }
+         // special case for String[] (address.getRoutingTypes())
+         if (leftClass == String[].class) {
+            return Arrays.compare((String[]) leftValue, (String[]) rightValue);
+         } else {
+            return leftValue.toString().compareTo(rightValue.toString());
+         }
+      }
+      // sort different classes separately by class name
+      return leftClass.getName().compareTo(rightClass.getName());
    }
 
    public Predicate<T> getPredicate() {
       return predicate;
-   }
-
-   public Comparator<T> getComparator() {
-      return (left, right) -> {
-         try {
-            Object leftValue = getField(left, sortField);
-            Object rightValue = getField(right, sortField);
-            if (leftValue instanceof Comparable l && rightValue instanceof Comparable r) {
-               if (sortOrder.equalsIgnoreCase(DESCENDING)) {
-                  return r.compareTo(leftValue);
-               } else {
-                  return l.compareTo(rightValue);
-               }
-            }
-            return 0;
-         } catch (Exception e) {
-            //LOG.info("Exception sorting destinations", e);
-            return 0;
-         }
-      };
    }
 
    abstract Object getField(T t, String fieldName);
@@ -171,11 +211,11 @@ public abstract class ActiveMQAbstractView<T, V extends PredicateFilterPart<T>> 
       }
       if (predicate != null) {
          predicate.addFilterParts(createFilterPredicates(json));
-         if ((json.containsKey(SORT_COLUMN) || json.containsKey(SORT_FIELD)) && json.containsKey(SORT_ORDER)) {
-            if (json.containsKey(SORT_COLUMN)) {
-               this.sortField = json.getString(SORT_COLUMN);
-            } else {
+         if (json.containsKey(SORT_ORDER)) {
+            if (json.containsKey(SORT_FIELD)) {
                this.sortField = json.getString(SORT_FIELD);
+            } else if (json.containsKey(SORT_COLUMN)) {
+               this.sortField = json.getString(SORT_COLUMN);
             }
             this.sortOrder = json.getString(SORT_ORDER);
          }
@@ -189,7 +229,8 @@ public abstract class ActiveMQAbstractView<T, V extends PredicateFilterPart<T>> 
          predicates.add(predicate.createFilterPart(json.getString(FILTER_FIELD), json.getString(FILTER_OPERATION), json.getString(FILTER_VALUE)));
       } else {
          for (JsonValue jsonValue : jsonArray) {
-            predicates.add(predicate.createFilterPart(((JsonObject)jsonValue).getString(FILTER_FIELD), ((JsonObject)jsonValue).getString(FILTER_OPERATION), ((JsonObject)jsonValue).getString(FILTER_VALUE)));
+            JsonObject jsonObject = (JsonObject) jsonValue;
+            predicates.add(predicate.createFilterPart(jsonObject.getString(FILTER_FIELD), jsonObject.getString(FILTER_OPERATION), jsonObject.getString(FILTER_VALUE)));
          }
       }
       return predicates;

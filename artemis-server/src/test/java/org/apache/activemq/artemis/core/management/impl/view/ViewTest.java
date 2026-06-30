@@ -77,6 +77,10 @@ public class ViewTest {
 
       // past the last page
       assertEquals(0, myView.getPagedResult(11, 100).size());
+
+      // invalid page sizes return nothing instead of failing
+      assertEquals(0, myView.getPagedResult(1, 0).size());
+      assertEquals(0, myView.getPagedResult(2, -5).size());
    }
 
    protected String createJsonFilter(String fieldName, String operationName, String value) {
