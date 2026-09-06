@@ -242,6 +242,7 @@
 
       <maven.test.failure.ignore>false</maven.test.failure.ignore>
       <maven.test.redirectTestOutputToFile>true</maven.test.redirectTestOutputToFile>
+      <activemq-surefire-extra-args />
 
       <!-- overrides version from org.apache:apache parent -->
       <version.apache-rat-plugin>0.16.1</version.apache-rat-plugin>
@@ -274,6 +275,7 @@
          -Djdk.attach.allowAttachSelf=true
          -Dartemis.distribution.output="${artemis.distribution.output}"
          -Dlog4j2.configurationFile="${activemq.basedir}/tests/config/${logging.config}"
+         ${activemq-surefire-extra-args}
       </activemq-surefire-argline>
       <activemq.basedir>${project.basedir}</activemq.basedir>
       <proton.trace.frames>false</proton.trace.frames>
@@ -762,6 +764,23 @@
                </plugin>
             </plugins>
          </build>
+      </profile>
+      <profile>
+         <id>jdk17-23</id>
+         <activation>
+            <jdk>[17, 24)</jdk>
+         </activation>
+      </profile>
+      <profile>
+         <id>jdk24-25</id>
+         <activation>
+            <jdk>[24, 26)</jdk>
+         </activation>
+         <properties>
+            <activemq-surefire-extra-args>
+               --sun-misc-unsafe-memory-access=deny
+            </activemq-surefire-extra-args>
+         </properties>
       </profile>
    </profiles>
 
