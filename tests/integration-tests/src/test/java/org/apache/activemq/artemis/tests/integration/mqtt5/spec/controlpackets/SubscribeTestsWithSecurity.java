@@ -25,9 +25,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.apache.activemq.artemis.api.core.QueueConfiguration;
+import org.apache.activemq.artemis.api.core.RoutingType;
 import org.apache.activemq.artemis.api.core.management.CoreNotificationType;
 import org.apache.activemq.artemis.api.core.management.ManagementHelper;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTReasonCodes;
+import org.apache.activemq.artemis.core.server.Queue;
 import org.apache.activemq.artemis.core.security.CheckType;
 import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5TestSupport;
 import org.apache.activemq.artemis.utils.RandomUtil;
@@ -37,6 +40,7 @@ import org.eclipse.paho.mqttv5.client.MqttAsyncClient;
 import org.eclipse.paho.mqttv5.client.MqttClient;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptions;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptionsBuilder;
+import org.eclipse.paho.mqttv5.common.MqttException;
 import org.eclipse.paho.mqttv5.common.MqttSubscription;
 import org.eclipse.paho.mqttv5.common.packet.MqttUnsubAck;
 import org.junit.jupiter.api.Test;
@@ -185,5 +189,142 @@ public class SubscribeTestsWithSecurity extends MQTT5TestSupport {
 
       client.disconnect().waitForCompletion();
       client.close();
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testSubscriptionQueueNotRemoved() throws Exception {
+      final String CLIENT_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = getTopicName();
+
+      MqttClient subscriber = createPahoClient(CLIENT_ID);
+      MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
+         .username(fullUser)
+         .password(fullPass.getBytes(StandardCharsets.UTF_8))
+         .cleanStart(false)
+         .sessionExpiryInterval(300L)
+         .build();
+      subscriber.connect(options);
+      subscriber.subscribe(TOPIC, 1).waitForCompletion();
+      subscriber.disconnect();
+      subscriber.close();
+
+      // publish a message while the subscriber is offline so it's left sitting on the queue, unconsumed
+      MqttClient publisher = createPahoClient(CLIENT_ID + "-publisher");
+      publisher.connect(new MqttConnectionOptionsBuilder()
+                           .username(fullUser)
+                           .password(fullPass.getBytes(StandardCharsets.UTF_8))
+                           .build());
+      publisher.publish(TOPIC, "hello".getBytes(StandardCharsets.UTF_8), 1, false);
+      publisher.disconnect();
+      publisher.close();
+
+      Queue queue = getSubscriptionQueue(TOPIC, CLIENT_ID);
+      assertNotNull(queue);
+      Wait.assertTrue(() -> queue.getMessageCount() == 1, 5000, 100);
+
+      MqttClient resumedClient = createPahoClient(CLIENT_ID);
+      MqttConnectionOptions resumedOptions = new MqttConnectionOptionsBuilder()
+         .username(noprivUser)
+         .password(noprivPass.getBytes(StandardCharsets.UTF_8))
+         .cleanStart(false)
+         .sessionExpiryInterval(300L)
+         .build();
+      try {
+         assertEquals(0, server.getSecurityStore().getAuthorizationFailureCount());
+         resumedClient.connect(resumedOptions);
+         Wait.assertTrue(() -> server.getSecurityStore().getAuthorizationFailureCount() == 1, 5000, 100);
+      } catch (MqttException ignored) {
+      } finally {
+         if (resumedClient.isConnected()) {
+            resumedClient.disconnect();
+         }
+         resumedClient.close();
+      }
+
+      Queue queueAfterDeniedResume = getSubscriptionQueue(TOPIC, CLIENT_ID);
+      assertNotNull(queueAfterDeniedResume);
+      assertEquals(1, queueAfterDeniedResume.getMessageCount());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testSharedSubscriptionQueueNotRemoved() throws Exception {
+      final String TOPIC = getTopicName();
+      final String SHARED_TOPIC_FILTER = "$share/group1/" + TOPIC;
+
+      MqttClient subscriber = createPahoClient("subscriber");
+      subscriber.connect(new MqttConnectionOptionsBuilder()
+                             .username(fullUser)
+                             .password(fullPass.getBytes(StandardCharsets.UTF_8))
+                             .cleanStart(false)
+                             .sessionExpiryInterval(300L)
+                             .build());
+      subscriber.subscribe(SHARED_TOPIC_FILTER, 1).waitForCompletion();
+      subscriber.disconnect();
+      subscriber.close();
+
+      MqttClient publisher = createPahoClient("publisher");
+      publisher.connect(new MqttConnectionOptionsBuilder()
+                            .username(fullUser)
+                            .password(fullPass.getBytes(StandardCharsets.UTF_8))
+                            .build());
+      publisher.publish(TOPIC, "hello".getBytes(StandardCharsets.UTF_8), 1, false);
+      publisher.disconnect();
+      publisher.close();
+
+      Queue sharedQueue = getSharedSubscriptionQueue(SHARED_TOPIC_FILTER);
+      assertNotNull(sharedQueue);
+      Wait.assertTrue(() -> sharedQueue.getMessageCount() == 1, 5000, 100);
+
+      MqttClient otherSubscriber = createPahoClient("otherSubscriber");
+      otherSubscriber.connect(new MqttConnectionOptionsBuilder()
+                           .username(noprivUser)
+                           .password(noprivPass.getBytes(StandardCharsets.UTF_8))
+                           .build());
+      IMqttToken token = otherSubscriber.subscribe(SHARED_TOPIC_FILTER, 1);
+      token.waitForCompletion();
+      assertEquals(MQTTReasonCodes.NOT_AUTHORIZED, (byte) token.getResponse().getReasonCodes()[0]);
+      otherSubscriber.disconnect();
+      otherSubscriber.close();
+
+      Queue sharedQueueAfterDeniedSubscribe = getSharedSubscriptionQueue(SHARED_TOPIC_FILTER);
+      assertNotNull(sharedQueueAfterDeniedSubscribe);
+      assertEquals(1, sharedQueueAfterDeniedSubscribe.getMessageCount());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testPreExistingAnycastQueueNotRemoved() throws Exception {
+      final String TOPIC = RandomUtil.randomUUIDString();
+      server.createQueue(QueueConfiguration.of(TOPIC).setRoutingType(RoutingType.ANYCAST));
+
+      MqttClient publisher = createPahoClient("publisher");
+      publisher.connect(new MqttConnectionOptionsBuilder()
+                            .username(fullUser)
+                            .password(fullPass.getBytes(StandardCharsets.UTF_8))
+                            .build());
+      publisher.publish(TOPIC, "hello".getBytes(StandardCharsets.UTF_8), 1, false);
+      publisher.disconnect();
+      publisher.close();
+
+      Queue anycastQueue = server.locateQueue(TOPIC);
+      assertNotNull(anycastQueue);
+      Wait.assertTrue(() -> anycastQueue.getMessageCount() == 1, 5000, 100);
+
+      MqttClient subscriber = createPahoClient("subscriber");
+      subscriber.connect(new MqttConnectionOptionsBuilder()
+                           .username(noprivUser)
+                           .password(noprivPass.getBytes(StandardCharsets.UTF_8))
+                           .build());
+      IMqttToken token = subscriber.subscribe(TOPIC, 1);
+      token.waitForCompletion();
+      assertEquals(MQTTReasonCodes.NOT_AUTHORIZED, (byte) token.getResponse().getReasonCodes()[0]);
+      subscriber.disconnect();
+      subscriber.close();
+
+      Queue anycastQueueAfterDeniedSubscribe = server.locateQueue(TOPIC);
+      assertNotNull(anycastQueueAfterDeniedSubscribe);
+      assertEquals(1, anycastQueueAfterDeniedSubscribe.getMessageCount());
    }
 }

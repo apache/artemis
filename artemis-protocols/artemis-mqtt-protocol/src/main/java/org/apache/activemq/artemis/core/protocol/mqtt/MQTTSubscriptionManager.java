@@ -94,7 +94,8 @@ public class MQTTSubscriptionManager {
       final String rawTopicName = CompositeAddress.extractAddressName(topicFilter);
       final String parsedTopicName = MQTTUtil.decomposeSharedSubscriptionTopicFilter(rawTopicName).getB();
 
-      Queue q = createQueueForSubscription(rawTopicName, parsedTopicName, CompositeAddress.isFullyQualified(topicFilter));
+      QueueResult queueResult = createQueueForSubscription(rawTopicName, parsedTopicName, CompositeAddress.isFullyQualified(topicFilter));
+      Queue q = queueResult.queue();
 
       try {
          if (initialStart) {
@@ -128,7 +129,10 @@ public class MQTTSubscriptionManager {
          }
       } catch (Exception e) {
          // if anything broke during the creation of the consumer (or otherwise) then ensure the subscription queue
-         q.deleteQueue();
+         // is cleaned up, but only if this call actually created it
+         if (queueResult.created()) {
+            q.deleteQueue();
+         }
          throw e;
       }
    }
@@ -150,7 +154,10 @@ public class MQTTSubscriptionManager {
       }
    }
 
-   private Queue createQueueForSubscription(String rawTopicName, String parsedTopicName, boolean isFullyQualified) throws Exception {
+   private record QueueResult(Queue queue, boolean created) {
+   }
+
+   private QueueResult createQueueForSubscription(String rawTopicName, String parsedTopicName, boolean isFullyQualified) throws Exception {
       String coreAddress = MQTTUtil.getCoreAddressFromMqttTopic(parsedTopicName, session.getWildcardConfiguration());
       String coreQueue = MQTTUtil.getCoreQueueFromMqttTopic(rawTopicName, session.getState().getClientId(), session.getWildcardConfiguration());
 
@@ -177,10 +184,10 @@ public class MQTTSubscriptionManager {
          }
          return findOrCreateQueue(bindingQueryResult, addressInfo, coreQueue);
       }
-      return q;
+      return new QueueResult(q, false);
    }
 
-   private Queue findOrCreateQueue(BindingQueryResult bindingQueryResult, AddressInfo addressInfo, String queue) throws Exception {
+   private QueueResult findOrCreateQueue(BindingQueryResult bindingQueryResult, AddressInfo addressInfo, String queue) throws Exception {
       /*
        * MQTT 3.1 and 3.1.1 clients using a clean session should have a *non-durable* subscription queue. If the broker
        * restarts the queue should be removed. This is due to [MQTT-3.1.2-6] which states that the session (and any
@@ -188,7 +195,7 @@ public class MQTTSubscriptionManager {
        */
       boolean durable = session.getVersion() == MQTTVersion.MQTT_5 || (session.getVersion() != MQTTVersion.MQTT_5 && !session.isClean());
       if (addressInfo.getRoutingTypes().contains(RoutingType.MULTICAST)) {
-         return session.getServerSession().createQueue(QueueConfiguration.of(queue).setAddress(addressInfo.getName()).setRoutingType(RoutingType.MULTICAST).setFilterString(getMessageFilter(addressInfo.getName())).setDurable(durable));
+         return new QueueResult(session.getServerSession().createQueue(QueueConfiguration.of(queue).setAddress(addressInfo.getName()).setRoutingType(RoutingType.MULTICAST).setFilterString(getMessageFilter(addressInfo.getName())).setDurable(durable)), true);
       }
 
       if (addressInfo.getRoutingTypes().contains(RoutingType.ANYCAST)) {
@@ -201,12 +208,12 @@ public class MQTTSubscriptionManager {
                   name = qName;
                }
             }
-            return session.getServer().locateQueue(name);
+            return new QueueResult(session.getServer().locateQueue(name), false);
          } else {
             try {
-               return session.getServerSession().createQueue(QueueConfiguration.of(addressInfo.getName()).setRoutingType(RoutingType.ANYCAST).setFilterString(getMessageFilter(addressInfo.getName())).setDurable(durable));
+               return new QueueResult(session.getServerSession().createQueue(QueueConfiguration.of(addressInfo.getName()).setRoutingType(RoutingType.ANYCAST).setFilterString(getMessageFilter(addressInfo.getName())).setDurable(durable)), true);
             } catch (ActiveMQQueueExistsException e) {
-               return session.getServer().locateQueue(addressInfo.getName());
+               return new QueueResult(session.getServer().locateQueue(addressInfo.getName()), false);
             }
          }
       }
