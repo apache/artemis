@@ -43,4 +43,14 @@ public interface Filter {
    static SimpleString toFilterString(Filter filter) {
       return filter == null ? null : filter.getFilterString();
    }
+
+   /**
+    * Escapes {@code value} for safe use as a string literal inside a filter expression (e.g. {@code PROP = '<value>'}).
+    * A literal {@code '} is represented by doubling it per the filter grammar's {@code STRING_LITERAL} production. This
+    * is the same quote-doubling convention used for string literals in SQL92, which the Core filter syntax is based
+    * on.
+    */
+   static String escapeLiteral(String value) {
+      return value == null ? null : value.replace("'", "''");
+   }
 }

@@ -255,6 +255,50 @@ public class MQTT5Test extends MQTT5TestSupport {
       Wait.assertEquals(0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 5000, 100);
    }
 
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testEscapeUnsubscribeFilter() throws Exception {
+      final String clientId1 = "one-" + RandomUtil.randomUUIDString();
+      // "OR '1'='1'" would make any filter always evaluate to true
+      final String clientId2 = "two' OR '1'='1";
+      final String topic1 = "one/" + RandomUtil.randomUUIDString();
+      final String topic2 = "two/" + RandomUtil.randomUUIDString();
+
+      MqttClient client1 = createPahoClient(clientId1);
+      MqttConnectionOptions durableOptions = new MqttConnectionOptionsBuilder()
+         .cleanStart(false)
+         .sessionExpiryInterval(999L)
+         .build();
+      client1.connect(durableOptions);
+      client1.subscribe(new MqttSubscription[]{new MqttSubscription(topic1, 1)});
+      client1.disconnect();
+      client1.close();
+
+      Wait.assertEquals(1L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+
+      MqttClient client2 = createPahoClient(clientId2);
+      client2.connect(durableOptions);
+      client2.subscribe(new MqttSubscription[]{new MqttSubscription(topic2, 1)});
+
+      Wait.assertEquals(2L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+
+      client2.unsubscribe(topic2);
+      client2.disconnect();
+      client2.close();
+
+      Wait.assertEquals(1L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+      assertTrue(getSessionStates().containsKey(clientId1));
+
+      MqttClient client1Cleanup = createPahoClient(clientId1);
+      client1Cleanup.connect(new MqttConnectionOptionsBuilder().cleanStart(false).sessionExpiryInterval(0L).build());
+      client1Cleanup.unsubscribe(topic1);
+      client1Cleanup.disconnect();
+      client1Cleanup.close();
+
+      Wait.assertEquals(0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+      Wait.assertNull(() -> getSubscriptionQueue(topic1, clientId1), 2000, 100);
+   }
+
    /**
     * Trying to reproduce error from https://issues.apache.org/jira/browse/ARTEMIS-1184
     */
