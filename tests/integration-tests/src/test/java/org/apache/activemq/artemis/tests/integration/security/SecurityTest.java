@@ -85,6 +85,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -768,6 +769,56 @@ public class SecurityTest extends ActiveMQTestBase {
          Session s = c.createSession();
          s.createConsumer(s.createTopic(JMS.toString()));
       } catch (JMSException e) {
+         e.printStackTrace();
+         fail("should not throw exception here");
+      }
+   }
+
+   @Test
+   public void testJAASSecurityManagerCreateSharedQueueAutoCreateAddressNegative() throws Exception {
+      final SimpleString ADDRESS = SimpleString.of("address");
+      final SimpleString QUEUE = SimpleString.of("queue");
+
+      ActiveMQJAASSecurityManager securityManager = new ActiveMQJAASSecurityManager("PropertiesLogin");
+      ActiveMQServer server = addServer(ActiveMQServers.newActiveMQServer(createDefaultInVMConfig().setSecurityEnabled(true), ManagementFactory.getPlatformMBeanServer(), securityManager, false));
+      Set<Role> roles = new HashSet<>();
+      roles.add(new Role("programmers", false, false, true, false, true, false, false, false, false, false, false, false));
+      server.getConfiguration().putSecurityRoles("#", roles);
+      server.start();
+
+      ClientSessionFactory cf = createSessionFactory(locator);
+      ClientSession session = addClientSession(cf.createSession("first", "secret", false, true, true, false, 0));
+
+      try {
+         session.createSharedQueue(QueueConfiguration.of(QUEUE).setAddress(ADDRESS).setDurable(false).setRoutingType(RoutingType.ANYCAST));
+         fail("should throw exception here");
+      } catch (ActiveMQException e) {
+         String message = e.getMessage();
+         assertNotNull(message);
+         assertTrue(message.contains("User: first"));
+         assertTrue(message.contains("does not have permission='CREATE_ADDRESS' for queue queue on address address"));
+      }
+      assertNull(server.getAddressInfo(ADDRESS));
+   }
+
+   @Test
+   public void testJAASSecurityManagerCreateSharedQueueAutoCreateAddressPositive() throws Exception {
+      final SimpleString ADDRESS = SimpleString.of("address");
+      final SimpleString QUEUE = SimpleString.of("queue");
+
+      ActiveMQJAASSecurityManager securityManager = new ActiveMQJAASSecurityManager("PropertiesLogin");
+      ActiveMQServer server = addServer(ActiveMQServers.newActiveMQServer(createDefaultInVMConfig().setSecurityEnabled(true), ManagementFactory.getPlatformMBeanServer(), securityManager, false));
+      Set<Role> roles = new HashSet<>();
+      roles.add(new Role("programmers", false, false, true, false, true, false, false, false, true, false, false, false));
+      server.getConfiguration().putSecurityRoles("#", roles);
+      server.start();
+
+      ClientSessionFactory cf = createSessionFactory(locator);
+      ClientSession session = addClientSession(cf.createSession("first", "secret", false, true, true, false, 0));
+
+      try {
+         session.createSharedQueue(QueueConfiguration.of(QUEUE).setAddress(ADDRESS).setDurable(false).setRoutingType(RoutingType.ANYCAST));
+      } catch (ActiveMQException e) {
          e.printStackTrace();
          fail("should not throw exception here");
       }

@@ -783,18 +783,7 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
          .setAddress(removePrefix(queueConfiguration.getAddress()))
          .setName(removePrefix(queueConfiguration.getName()));
 
-      // make sure the user has privileges to create this queue
-      securityCheck(queueConfiguration.getAddress(), queueConfiguration.getName(), queueConfiguration.isDurable() ? CheckType.CREATE_DURABLE_QUEUE : CheckType.CREATE_NON_DURABLE_QUEUE, this);
-
-      AddressSettings as = server.getAddressSettingsRepository().getMatch(queueConfiguration.getAddress().toString());
-
-      AddressInfo addressInfo = server.getAddressInfo(queueConfiguration.getAddress());
-
-      if (as.isAutoCreateAddresses() && (addressInfo == null || !addressInfo.getRoutingTypes().contains(queueConfiguration.getRoutingType()))) {
-         securityCheck(queueConfiguration.getAddress(), queueConfiguration.getName(), CheckType.CREATE_ADDRESS, this);
-      }
-
-      server.checkQueueCreationLimit(getValidatedUser());
+      checkCreateQueueSecurity(queueConfiguration);
 
       Queue queue = server.createQueue(queueConfiguration.setUser(getValidatedUser()));
 
@@ -809,6 +798,16 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
       }
 
       return queue;
+   }
+
+   private void checkCreateQueueSecurity(QueueConfiguration qc) throws Exception {
+      securityCheck(qc.getAddress(), qc.getName(), qc.isDurable() ? CheckType.CREATE_DURABLE_QUEUE : CheckType.CREATE_NON_DURABLE_QUEUE, this);
+      AddressSettings as = server.getAddressSettingsRepository().getMatch(qc.getAddress().toString());
+      AddressInfo addressInfo = server.getAddressInfo(qc.getAddress());
+      if (as.isAutoCreateAddresses() && (addressInfo == null || !addressInfo.getRoutingTypes().contains(qc.getRoutingType()))) {
+         securityCheck(qc.getAddress(), qc.getName(), CheckType.CREATE_ADDRESS, this);
+      }
+      server.checkQueueCreationLimit(getValidatedUser());
    }
 
    private void handleTempResource(SimpleString name, boolean queue) {
@@ -1102,9 +1101,7 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
       }
       queueConfiguration.setAddress(removePrefix(queueConfiguration.getAddress()));
 
-      securityCheck(queueConfiguration.getAddress(), queueConfiguration.getName(), queueConfiguration.isDurable() ? CheckType.CREATE_DURABLE_QUEUE : CheckType.CREATE_NON_DURABLE_QUEUE, this);
-
-      server.checkQueueCreationLimit(getValidatedUser());
+      checkCreateQueueSecurity(queueConfiguration);
 
       server.createSharedQueue(queueConfiguration.setUser(getValidatedUser()));
    }
