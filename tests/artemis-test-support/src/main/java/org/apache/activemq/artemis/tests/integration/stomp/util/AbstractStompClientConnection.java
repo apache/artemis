@@ -39,6 +39,8 @@ import org.apache.activemq.transport.netty.NettyTransportListener;
 
 public abstract class AbstractStompClientConnection implements StompClientConnection {
 
+   private static final long DEFAULT_REPLY_TIMEOUT = TimeUnit.SECONDS.toMillis(10);
+
    protected Pinger pinger;
    protected String version;
    protected String host;
@@ -125,7 +127,7 @@ public abstract class AbstractStompClientConnection implements StompClientConnec
       this.version = StompClientConnectionFactory.getStompVersionFromURI(uri);
    }
 
-   private ClientStompFrame sendFrameInternal(ClientStompFrame frame, boolean wicked) throws IOException, InterruptedException {
+   private ClientStompFrame sendFrameInternal(ClientStompFrame frame, boolean wicked, long replyTimeout) throws IOException, InterruptedException {
       ClientStompFrame response = null;
       ByteBuffer buffer;
       if (wicked) {
@@ -154,12 +156,12 @@ public abstract class AbstractStompClientConnection implements StompClientConnec
 
       //now response
       if (frame.needsReply()) {
-         response = receiveFrame();
+         response = receiveFrame(replyTimeout);
 
          //filter out server ping
          while (response != null) {
             if (response.getCommand().equals(Stomp.Commands.STOMP)) {
-               response = receiveFrame();
+               response = receiveFrame(replyTimeout);
             } else {
                break;
             }
@@ -171,17 +173,22 @@ public abstract class AbstractStompClientConnection implements StompClientConnec
 
    @Override
    public ClientStompFrame sendFrame(ClientStompFrame frame) throws IOException, InterruptedException {
-      return sendFrameInternal(frame, false);
+      return sendFrameInternal(frame, false, DEFAULT_REPLY_TIMEOUT);
+   }
+
+   @Override
+   public ClientStompFrame sendFrame(ClientStompFrame frame, long replyTimeout) throws IOException, InterruptedException {
+      return sendFrameInternal(frame, false, replyTimeout);
    }
 
    @Override
    public ClientStompFrame sendWickedFrame(ClientStompFrame frame) throws IOException, InterruptedException {
-      return sendFrameInternal(frame, true);
+      return sendFrameInternal(frame, true, DEFAULT_REPLY_TIMEOUT);
    }
 
    @Override
    public ClientStompFrame receiveFrame() throws InterruptedException {
-      return frameQueue.poll(10, TimeUnit.SECONDS);
+      return receiveFrame(DEFAULT_REPLY_TIMEOUT);
    }
 
    @Override

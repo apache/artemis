@@ -60,6 +60,8 @@ public class StompFrameHandlerV10 extends VersionedStompFrameHandler implements 
          // Create session which will validate user - this will cache the session in the protocol manager
          connection.getSession();
          connection.setValid(true);
+         // After CONNECT succeeds, allow larger frames for authenticated data frames
+         connection.setConnectProcessed(true);
 
          response = new StompFrameV10(Stomp.Responses.CONNECTED);
 
@@ -155,6 +157,11 @@ public class StompFrameHandlerV10 extends VersionedStompFrameHandler implements 
    @Override
    public StompFrame createStompFrame(String command) {
       return new StompFrameV10(command);
+   }
+
+   @Override
+   public StompFrame createStompFrame(String command, Map<String, String> headers, byte[] content) {
+      return new StompFrameV10(command, headers, content);
    }
 
    @Override

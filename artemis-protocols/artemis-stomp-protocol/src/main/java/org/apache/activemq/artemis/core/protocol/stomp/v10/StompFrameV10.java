@@ -16,9 +16,15 @@
  */
 package org.apache.activemq.artemis.core.protocol.stomp.v10;
 
+import java.util.Map;
+
 import org.apache.activemq.artemis.core.protocol.stomp.StompFrame;
 
 public class StompFrameV10 extends StompFrame {
+
+   public StompFrameV10(String command, Map<String, String> headers, byte[] content) {
+      super(command, headers, content);
+   }
 
    public StompFrameV10(String command) {
       super(command);

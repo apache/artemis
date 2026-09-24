@@ -24,6 +24,12 @@ public interface StompClientConnection {
 
    ClientStompFrame sendFrame(ClientStompFrame frame) throws IOException, InterruptedException;
 
+   /**
+    * Same as {@link #sendFrame(ClientStompFrame)} but only waits {@code replyTimeout} milliseconds for the response.
+    * Useful when the test expects no response and doesn't want to pay the default timeout to find that out.
+    */
+   ClientStompFrame sendFrame(ClientStompFrame frame, long replyTimeout) throws IOException, InterruptedException;
+
    ClientStompFrame receiveFrame() throws InterruptedException;
 
    ClientStompFrame receiveFrame(long timeout) throws InterruptedException;

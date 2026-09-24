@@ -144,4 +144,16 @@ public interface ActiveMQStompProtocolMessageBundle {
 
    @Message(id = 339040, value = "Undefined escape sequence: {}")
    ActiveMQStompException undefinedEscapeSequence(String sequence);
+
+   @Message(id = 339042, value = "STOMP frame size exceeds maximum allowed {} bytes")
+   ActiveMQStompException frameTooLarge(int maxFrameSize);
+
+   @Message(id = 339043, value = "STOMP frame content-length header value of {} is invalid")
+   ActiveMQStompException invalidContentLength(String value);
+
+   @Message(id = 339044, value = "Value {} of {} is invalid. It must be > 0 and <= {}")
+   IllegalArgumentException invalidFrameSize(int value, String name, int max);
+
+   @Message(id = 339045, value = "Attempted to increase readerIndex by negative value: {}")
+   IllegalArgumentException deltaIsNegative(int delta);
 }

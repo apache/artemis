@@ -20,12 +20,16 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.activemq.artemis.api.core.BaseInterceptor;
+import org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.spi.core.protocol.AbstractProtocolManagerFactory;
 import org.apache.activemq.artemis.spi.core.protocol.ProtocolManager;
 import org.apache.activemq.artemis.spi.core.protocol.ProtocolManagerFactory;
+import org.apache.activemq.artemis.utils.ConfigurationHelper;
 import org.apache.activemq.artemis.utils.uri.BeanSupport;
 import org.osgi.service.component.annotations.Component;
+
+import static org.apache.activemq.artemis.core.protocol.stomp.ActiveMQStompProtocolMessageBundle.BUNDLE;
 
 @Component(service = ProtocolManagerFactory.class)
 public class StompProtocolManagerFactory extends AbstractProtocolManagerFactory<StompFrameInterceptor> {
@@ -41,8 +45,18 @@ public class StompProtocolManagerFactory extends AbstractProtocolManagerFactory<
                                                 final Map<String, Object> parameters,
                                                 final List<BaseInterceptor> incomingInterceptors,
                                                 List<BaseInterceptor> outgoingInterceptors) throws Exception {
+      // validated here rather than per-connection so a bad value fails the acceptor at startup
+      validateFrameSize(TransportConstants.STOMP_INITIAL_MAX_FRAME_SIZE, TransportConstants.DEFAULT_STOMP_INITIAL_MAX_FRAME_SIZE, parameters);
+      validateFrameSize(TransportConstants.STOMP_MAX_FRAME_SIZE, TransportConstants.DEFAULT_STOMP_MAX_FRAME_SIZE, parameters);
       BeanSupport.stripPasswords(parameters);
       return BeanSupport.setData(new StompProtocolManager(this, server, filterInterceptors(incomingInterceptors), filterInterceptors(outgoingInterceptors)), parameters);
+   }
+
+   private static void validateFrameSize(String name, int defaultValue, Map<String, Object> parameters) {
+      int value = ConfigurationHelper.getIntProperty(name, defaultValue, parameters);
+      if (value <= 0 || value > TransportConstants.MAX_CONFIGURABLE_STOMP_FRAME_SIZE) {
+         throw BUNDLE.invalidFrameSize(value, name, TransportConstants.MAX_CONFIGURABLE_STOMP_FRAME_SIZE);
+      }
    }
 
    @Override

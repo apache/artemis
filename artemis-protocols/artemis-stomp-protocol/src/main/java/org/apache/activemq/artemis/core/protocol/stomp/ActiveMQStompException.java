@@ -26,6 +26,8 @@ public class ActiveMQStompException extends Exception {
    public static final int INVALID_EOL_V10 = 1;
    public static final int INVALID_COMMAND = 2;
    public static final int UNDEFINED_ESCAPE = 3;
+   public static final int FRAME_TOO_LARGE = 4;
+   public static final int INVALID_CONTENT_LENGTH = 5;
 
    private static final long serialVersionUID = -274452327574950068L;
 

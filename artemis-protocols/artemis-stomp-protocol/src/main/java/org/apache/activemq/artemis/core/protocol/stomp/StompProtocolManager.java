@@ -155,7 +155,8 @@ public class StompProtocolManager extends AbstractProtocolManager<StompFrame, St
             }
             conn.logFrame(request, true);
             if (invokeInterceptors(this.incomingInterceptors, request, conn) != null) {
-               return;
+               // the connection might have more bytes to decode so just continue looping without handling this frame
+               continue;
             }
             conn.handleFrame(request);
          } finally {

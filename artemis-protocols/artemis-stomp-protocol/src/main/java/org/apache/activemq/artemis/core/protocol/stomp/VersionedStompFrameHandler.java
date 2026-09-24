@@ -17,6 +17,7 @@
 package org.apache.activemq.artemis.core.protocol.stomp;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -152,6 +153,8 @@ public abstract class VersionedStompFrameHandler {
    public abstract StompFrame onNack(StompFrame request);
 
    public abstract StompFrame createStompFrame(String command);
+
+   public abstract StompFrame createStompFrame(String command, Map<String, String> headers, byte[] content);
 
    public StompFrame onUnknown(String command) {
       ActiveMQStompException error = BUNDLE.unknownCommand(command).setHandler(this);

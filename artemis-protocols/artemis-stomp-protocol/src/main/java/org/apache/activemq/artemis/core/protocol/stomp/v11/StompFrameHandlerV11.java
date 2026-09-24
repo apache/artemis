@@ -16,8 +16,7 @@
  */
 package org.apache.activemq.artemis.core.protocol.stomp.v11;
 
-import static org.apache.activemq.artemis.core.protocol.stomp.ActiveMQStompProtocolMessageBundle.BUNDLE;
-
+import java.lang.invoke.MethodHandles;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
@@ -27,10 +26,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.apache.activemq.artemis.api.core.ActiveMQSecurityException;
 import org.apache.activemq.artemis.core.protocol.stomp.ActiveMQStompException;
 import org.apache.activemq.artemis.core.protocol.stomp.FrameEventListener;
-import org.apache.activemq.artemis.core.protocol.stomp.SimpleBytes;
 import org.apache.activemq.artemis.core.protocol.stomp.Stomp;
 import org.apache.activemq.artemis.core.protocol.stomp.StompConnection;
-import org.apache.activemq.artemis.core.protocol.stomp.StompDecoder;
 import org.apache.activemq.artemis.core.protocol.stomp.StompFrame;
 import org.apache.activemq.artemis.core.protocol.stomp.VersionedStompFrameHandler;
 import org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants;
@@ -41,7 +38,8 @@ import org.apache.activemq.artemis.spi.core.protocol.ConnectionEntry;
 import org.apache.activemq.artemis.utils.ExecutorFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.lang.invoke.MethodHandles;
+
+import static org.apache.activemq.artemis.core.protocol.stomp.ActiveMQStompProtocolMessageBundle.BUNDLE;
 
 public class StompFrameHandlerV11 extends VersionedStompFrameHandler implements FrameEventListener {
 
@@ -80,6 +78,8 @@ public class StompFrameHandlerV11 extends VersionedStompFrameHandler implements 
          // Create session which will validate user - this will cache the session in the protocol manager
          connection.getSession();
          connection.setValid(true);
+         // After CONNECT succeeds, allow larger frames for authenticated data frames
+         connection.setConnectProcessed(true);
 
          response = this.createStompFrame(Stomp.Responses.CONNECTED);
 
@@ -355,409 +355,12 @@ public class StompFrameHandlerV11 extends VersionedStompFrameHandler implements 
    }
 
    @Override
-   public void initDecoder(VersionedStompFrameHandler existingHandler) {
-      decoder.init(existingHandler.getDecoder());
+   public StompFrame createStompFrame(String command, Map<String, String> headers, byte[] content) {
+      return new StompFrameV11(command, headers, content);
    }
 
-   protected class StompDecoderV11 extends StompDecoder {
-
-      protected boolean isEscaping = false;
-      protected SimpleBytes holder = new SimpleBytes(1024);
-
-      public StompDecoderV11(StompFrameHandlerV11 handler) {
-         super(handler);
-      }
-
-      @Override
-      public void init(StompDecoder decoder) {
-         this.data = decoder.data;
-         this.workingBuffer = decoder.workingBuffer;
-         this.pos = decoder.pos;
-         this.command = decoder.command;
-      }
-
-      @Override
-      public void init() {
-         super.init();
-         isEscaping = false;
-         holder.reset();
-      }
-
-      @Override
-      protected boolean parseCommand() throws ActiveMQStompException {
-         int offset = 0;
-         boolean nextChar = false;
-
-         //check for ping
-         // Some badly behaved STOMP clients add a \n *after* the terminating NUL char at the end of the
-         // STOMP frame this can manifest as an extra \n at the beginning when the
-         // next STOMP frame is read - we need to deal with this.
-         // Besides, Stomp 1.2 allows for extra EOLs after NULL (i.e.
-         // either "[\r]\n"s or "\n"s)
-         while (true) {
-            if (workingBuffer[offset] == NEW_LINE) {
-               //client ping
-               nextChar = false;
-            } else if (workingBuffer[offset] == CR) {
-               if (nextChar) {
-                  throw BUNDLE.invalidTwoCRs().setHandler(handler);
-               }
-               nextChar = true;
-            } else {
-               break;
-            }
-            offset++;
-            if (offset == data) {
-               return false; //no more bytes
-            }
-         }
-
-         if (nextChar) {
-            throw BUNDLE.badCRs().setHandler(handler);
-         }
-
-         //if some EOLs have been processed, drop those bytes before parsing command
-         if (offset > 0) {
-            System.arraycopy(workingBuffer, offset, workingBuffer, 0, data - offset);
-            data = data - offset;
-            offset = 0;
-         }
-
-         if (data < 4) {
-            // Need at least four bytes to identify the command
-            // - up to 3 bytes for the command name + potentially another byte for a leading \n
-            return false;
-         }
-
-         byte b = workingBuffer[offset];
-
-         switch (b) {
-            case A: {
-               if (workingBuffer[offset + 1] == StompDecoder.B) {
-                  if (!tryIncrement(offset + COMMAND_ABORT_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // ABORT
-                  command = COMMAND_ABORT;
-               } else {
-                  if (!tryIncrement(offset + COMMAND_ACK_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // ACK
-                  command = COMMAND_ACK;
-               }
-               break;
-            }
-            case B: {
-               if (!tryIncrement(offset + COMMAND_BEGIN_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // BEGIN
-               command = COMMAND_BEGIN;
-
-               break;
-            }
-            case C: {
-               if (workingBuffer[offset + 2] == M) {
-                  if (!tryIncrement(offset + COMMAND_COMMIT_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // COMMIT
-                  command = COMMAND_COMMIT;
-               } else if (workingBuffer[offset + 7] == E) {
-                  if (!tryIncrement(offset + COMMAND_CONNECTED_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // CONNECTED
-                  command = COMMAND_CONNECTED;
-               } else {
-                  if (!tryIncrement(offset + COMMAND_CONNECT_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // CONNECT
-                  command = COMMAND_CONNECT;
-               }
-               break;
-            }
-            case D: {
-               if (!tryIncrement(offset + COMMAND_DISCONNECT_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // DISCONNECT
-               command = COMMAND_DISCONNECT;
-
-               break;
-            }
-            case R: {
-               if (!tryIncrement(offset + COMMAND_RECEIPT_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // RECEIPT
-               command = COMMAND_RECEIPT;
-
-               break;
-            }
-            case E: {
-               if (!tryIncrement(offset + COMMAND_ERROR_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // ERROR
-               command = COMMAND_ERROR;
-
-               break;
-            }
-            case M: {
-               if (!tryIncrement(offset + COMMAND_MESSAGE_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // MESSAGE
-               command = COMMAND_MESSAGE;
-
-               break;
-            }
-            case S: {
-               if (workingBuffer[offset + 1] == E) {
-                  if (!tryIncrement(offset + COMMAND_SEND_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // SEND
-                  command = COMMAND_SEND;
-               } else if (workingBuffer[offset + 1] == U) {
-                  if (!tryIncrement(offset + COMMAND_SUBSCRIBE_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // SUBSCRIBE
-                  command = COMMAND_SUBSCRIBE;
-               } else {
-                  if (!tryIncrement(offset + StompDecoder.COMMAND_STOMP_LENGTH + eolLen)) {
-                     return false;
-                  }
-
-                  // SUBSCRIBE
-                  command = COMMAND_STOMP;
-               }
-               break;
-            }
-            case U: {
-               if (!tryIncrement(offset + COMMAND_UNSUBSCRIBE_LENGTH + eolLen)) {
-                  return false;
-               }
-
-               // UNSUBSCRIBE
-               command = COMMAND_UNSUBSCRIBE;
-
-               break;
-            }
-            case N: {
-               if (!tryIncrement(offset + COMMAND_NACK_LENGTH + eolLen)) {
-                  return false;
-               }
-               //NACK
-               command = COMMAND_NACK;
-               break;
-            }
-            default: {
-               throwInvalid();
-            }
-         }
-
-         checkEol();
-
-         return true;
-      }
-
-      protected void checkEol() throws ActiveMQStompException {
-         if (workingBuffer[pos - 1] != NEW_LINE) {
-            throwInvalid();
-         }
-      }
-
-      protected void throwUndefinedEscape(byte b) throws ActiveMQStompException {
-         ActiveMQStompException error = BUNDLE.undefinedEscapeSequence(new String(new char[]{ESC_CHAR, (char) b})).setHandler(handler);
-         error.setCode(ActiveMQStompException.UNDEFINED_ESCAPE);
-         throw error;
-      }
-
-      @Override
-      protected boolean parseHeaders() throws ActiveMQStompException {
-
-      outer:
-         while (true) {
-            byte b = workingBuffer[pos++];
-
-            switch (b) {
-               //escaping
-               case ESC_CHAR: {
-                  if (isEscaping) {
-                     //this is a backslash
-                     holder.append(b);
-                     isEscaping = false;
-                  } else {
-                     //begin escaping
-                     isEscaping = true;
-                  }
-                  break;
-               }
-               case HEADER_SEPARATOR: {
-                  if (inHeaderName) {
-                     headerName = holder.getString();
-
-                     holder.reset();
-
-                     inHeaderName = false;
-
-                     headerValueWhitespace = true;
-                  }
-
-                  whiteSpaceOnly = false;
-
-                  break;
-               }
-               case StompDecoder.LN: {
-                  if (isEscaping) {
-                     holder.append(StompDecoder.NEW_LINE);
-                     isEscaping = false;
-                  } else {
-                     holder.append(b);
-                  }
-                  break;
-               }
-               case StompDecoder.c: {
-                  if (isEscaping) {
-                     holder.append(StompDecoder.HEADER_SEPARATOR);
-                     isEscaping = false;
-                  } else {
-                     holder.append(b);
-                  }
-                  break;
-               }
-               case StompDecoder.NEW_LINE: {
-                  if (whiteSpaceOnly) {
-                     // Headers are terminated by a blank line
-                     readingHeaders = false;
-
-                     break outer;
-                  }
-
-                  String headerValue = holder.getString();
-                  holder.reset();
-
-                  headers.put(headerName, headerValue);
-
-                  if (headerName.equals(Stomp.Headers.CONTENT_LENGTH)) {
-                     contentLength = Integer.parseInt(headerValue);
-                  }
-
-                  if (headerName.equals(Stomp.Headers.CONTENT_TYPE)) {
-                     contentType = headerValue;
-                  }
-
-                  whiteSpaceOnly = true;
-
-                  inHeaderName = true;
-
-                  headerValueWhitespace = false;
-
-                  break;
-               }
-               default: {
-                  whiteSpaceOnly = false;
-
-                  headerValueWhitespace = false;
-
-                  if (isEscaping) {
-                     throwUndefinedEscape(b);
-                  }
-                  holder.append(b);
-               }
-            }
-            if (pos == data) {
-               // Run out of data
-               return false;
-            }
-         }
-         return true;
-      }
-
-      @Override
-      protected StompFrame parseBody() throws ActiveMQStompException {
-         byte[] content = null;
-
-         if (contentLength != -1) {
-            if (pos + contentLength + 1 > data) {
-               // Need more bytes
-            } else {
-               content = new byte[contentLength];
-
-               System.arraycopy(workingBuffer, pos, content, 0, contentLength);
-
-               pos += contentLength;
-
-               //drain all the rest
-               if (bodyStart == -1) {
-                  bodyStart = pos;
-               }
-
-               while (pos < data) {
-                  if (workingBuffer[pos++] == 0) {
-                     break;
-                  }
-               }
-            }
-         } else {
-            // Need to scan for terminating NUL
-
-            if (bodyStart == -1) {
-               bodyStart = pos;
-            }
-
-            while (pos < data) {
-               if (workingBuffer[pos++] == 0) {
-                  content = new byte[pos - bodyStart - 1];
-
-                  System.arraycopy(workingBuffer, bodyStart, content, 0, content.length);
-
-                  break;
-               }
-            }
-         }
-
-         if (content != null) {
-            if (data > pos) {
-               if (workingBuffer[pos] == NEW_LINE) {
-                  pos++;
-               }
-
-               if (data > pos) {
-                  // More data still in the buffer from the next packet
-                  System.arraycopy(workingBuffer, pos, workingBuffer, 0, data - pos);
-               }
-            }
-
-            data = data - pos;
-
-            // reset
-
-            StompFrame ret = new StompFrameV11(command, headers, content);
-
-            init();
-
-            return ret;
-         } else {
-            return null;
-         }
-      }
+   @Override
+   public void initDecoder(VersionedStompFrameHandler existingHandler) {
+      decoder.init(existingHandler.getDecoder());
    }
 }

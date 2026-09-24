@@ -19,6 +19,7 @@ package org.apache.activemq.artemis.core.protocol.stomp;
 import java.util.HashMap;
 import java.util.Map;
 
+import io.netty.buffer.ByteBufAllocator;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 
 import static org.apache.activemq.artemis.core.protocol.stomp.ActiveMQStompProtocolMessageBundle.BUNDLE;
@@ -125,17 +126,26 @@ public class StompDecoder {
 
    public static final byte TAB = (byte) '\t';
 
-   public byte[] workingBuffer = new byte[1024];
+   /**
+    * bytes read from the wire accumulate here for parsing
+    */
+   public byte[] accumulationBuffer = new byte[1024];
 
-   public int pos;
+   /**
+    * the number of bytes read from accumulationBuffer and parsed; always &lt;= writerIndex
+    */
+   public int readerIndex;
 
-   public int data;
+   /**
+    * the number of bytes written to the accumulationBuffer; always >= readerIndex and &lt;= accumulationBuffer.length
+    */
+   public int writerIndex;
 
    public String command;
 
    public Map<String, String> headers;
 
-   private int headerBytesCopyStart;
+   private int headerStartIndex;
 
    public boolean readingHeaders;
 
@@ -151,7 +161,7 @@ public class StompDecoder {
 
    public String contentType;
 
-   public int bodyStart;
+   public int bodyStartIndex;
 
    //max len of EOL (default is 1 for '\n')
    protected int eolLen = 1;
@@ -162,32 +172,59 @@ public class StompDecoder {
       this.handler = handler;
    }
 
-   public boolean hasBytes() {
-      return data > pos;
+   protected int getMaxFrameSize() {
+      return handler.connection.getMaxFrameSize();
    }
 
-   /*
-    * Stomp format is a command on the first line
-    * followed by a set of headers NAME:VALUE
-    * followed by an empty line
-    * followed by an optional message body
-    * terminated with a null character
+   protected int getCurrentMaxFrameSize() {
+      StompConnection conn = handler.connection;
+      return conn.isConnectProcessed() ? conn.getMaxFrameSize() : conn.getInitialMaxFrameSize();
+   }
+
+   public boolean hasBytes() {
+      return writerIndex > readerIndex;
+   }
+
+   /**
+    * Stomp format is a command on the first line followed by a set of headers NAME:VALUE followed by an empty line
+    * followed by an optional message body terminated with a null character.
+    * <p>
+    * Note: This is the decoder for 1.0 stomp frames. However to support for stomp 1.1 and 1.2, it is also responsible
+    * for giving out a proper exception when it detects unsupported EOLs ("\r\n" valid for 1.2 only). The
+    * StompConnection will switch to proper version decoders on catching such exceptions.
+    * <p>
+    * Algorithm:
+    * <ul>
+    * <li>Bytes from the wire accumulate in {@link accumulationBuffer}; tracked by {@link writerIndex}
+    * <li>Parsing happens incrementally across three phases: command, headers, &amp; body
+    * <li>Parsing progress is tracked by {@link readerIndex}
+    * <li>Returns {@code null} for "need more bytes" or a {@link StompFrame} when the current frame is complete
+    * <li>Pipelined frames (multiple frames in one read) remain accumulated until their turn to be parsed
+    * <li>When parsing for a frame completes {@link accumulationBuffer} is compacted:
+    * <ul>
+    *    <li>resets {@link readerIndex} to 0
+    *    <li>reduces {@link writerIndex} by the number of bytes in the completed frame; {@link writerIndex} therefore
+    *    becomes the count of leftover bytes for the next frame(s)
+    * </ul>
+    * <li>Frame size is enforced by comparing {@link readerIndex} against the max every time it increases. See
+    * {@link #incrementReaderIndex()} and {@link #incrementReaderIndex(int)}
+    * </ul>
     *
-    * Note: This is the decoder for 1.0 stomp frames. However to support for stomp 1.1
-    * and 1.2, it is also responsible for giving out a proper exception when it detects
-    * unsupported EOLs ("\r\n" valid for 1.2 only). The StompConnection will switch
-    * to proper version decoders on catching such exceptions.
+    * @param buffer bytes coming off the wire to accumulate and parse; can contain bytes for multiple complete frames or
+    *               just one incomplete frame
+    * @return a complete {@link StompFrame} when one is ready, or {@code null} if more bytes are needed to complete a
+    * frame
+    * @throws ActiveMQStompException if a frame exceeds the size limit or contains invalid syntax
     */
    public synchronized StompFrame decode(final ActiveMQBuffer buffer) throws ActiveMQStompException {
-      int readable = buffer.readableBytes();
-
-      if (data + readable >= workingBuffer.length) {
-         resizeWorking(data + readable);
+      int bytesToRead = buffer.readableBytes();
+      int requiredCapacity = Math.addExact(writerIndex, bytesToRead);
+      if (requiredCapacity > accumulationBuffer.length) {
+         resizeAccumulationBuffer(requiredCapacity, bytesToRead);
       }
 
-      buffer.readBytes(workingBuffer, data, readable);
-
-      data += readable;
+      buffer.readBytes(accumulationBuffer, writerIndex, bytesToRead);
+      writerIndex = Math.addExact(writerIndex, bytesToRead);
 
       if (command == null) {
          if (!parseCommand()) {
@@ -195,8 +232,6 @@ public class StompDecoder {
          }
       }
 
-      //if command is not null, should it automatically be in
-      //reading headers mode? think of get rid of readingHeaders flag
       if (readingHeaders) {
          if (!parseHeaders()) {
             return null;
@@ -209,31 +244,75 @@ public class StompDecoder {
       return ret;
    }
 
+   private void rejectIfTooLarge(int size) throws ActiveMQStompException {
+      int currentMax = getCurrentMaxFrameSize();
+      if (size > currentMax) {
+         ActiveMQStompException error = BUNDLE.frameTooLarge(currentMax).setHandler(handler);
+         error.setCode(ActiveMQStompException.FRAME_TOO_LARGE);
+         throw error;
+      }
+   }
+
+   /**
+    * This calls {@link #incrementReaderIndex(int)} with {@code 1} as the parameter.
+    * <p>
+    * The return value allows using this method in place of {@code readerIndex++}.
+    *
+    * @see #incrementReaderIndex(int)
+    */
+   protected int incrementReaderIndex() throws ActiveMQStompException {
+      return incrementReaderIndex(1);
+   }
+
+   /**
+    * Adds the delta to the {@link readerIndex} and checks to see if it's too large.
+    *
+    * @param delta the amount to increase the {@link readerIndex}
+    * @return the value of {@link readerIndex} <b>before</b> the delta is added
+    * @throws ActiveMQStompException if the value of {@link readerIndex} is too large after the delta is added
+    */
+   protected int incrementReaderIndex(int delta) throws ActiveMQStompException {
+      checkDelta(delta);
+      int returnValue = readerIndex;
+      readerIndex = Math.addExact(readerIndex, delta);
+      rejectIfTooLarge(readerIndex);
+      return returnValue;
+   }
+
+   private void checkDelta(int delta) {
+      if (delta < 0) {
+         throw BUNDLE.deltaIsNegative(delta);
+      }
+   }
+
    protected StompFrame parseBody() throws ActiveMQStompException {
       byte[] content = null;
 
       if (contentLength != -1) {
-         if (pos + contentLength + 1 > data) {
+         // use long arithmetic to prevent overflow
+         if ((long) readerIndex + contentLength + 1 > writerIndex) {
             // Need more bytes
          } else {
             content = new byte[contentLength];
 
-            System.arraycopy(workingBuffer, pos, content, 0, contentLength);
+            System.arraycopy(accumulationBuffer, readerIndex, content, 0, contentLength);
 
-            pos += contentLength + 1;
+            incrementReaderIndex(contentLength);
+
+            consumeBodyTerminator();
          }
       } else {
          // Need to scan for terminating NUL
 
-         if (bodyStart == -1) {
-            bodyStart = pos;
+         if (bodyStartIndex == -1) {
+            bodyStartIndex = readerIndex;
          }
 
-         while (pos < data) {
-            if (workingBuffer[pos++] == 0) {
-               content = new byte[pos - bodyStart - 1];
+         while (readerIndex < writerIndex) {
+            if (accumulationBuffer[incrementReaderIndex()] == 0) {
+               content = new byte[readerIndex - bodyStartIndex - 1];
 
-               System.arraycopy(workingBuffer, bodyStart, content, 0, content.length);
+               System.arraycopy(accumulationBuffer, bodyStartIndex, content, 0, content.length);
 
                break;
             }
@@ -241,51 +320,60 @@ public class StompDecoder {
       }
 
       if (content != null) {
-         if (data > pos) {
-            if (workingBuffer[pos] == NEW_LINE) {
-               pos++;
-            }
+         compactAccumulationBuffer();
 
-            if (data > pos) {
-               // More data still in the buffer from the next packet
-               System.arraycopy(workingBuffer, pos, workingBuffer, 0, data - pos);
-            }
-         }
+         StompFrame frame = handler.createStompFrame(command, headers, content);
 
-         data = data - pos;
-
-         // reset
-
-         StompFrame ret = handler.createStompFrame(command);
-         ret.headers = headers;
-         ret.setByteBody(content);
-
+         // reset for parsing next frame
          init();
-
-         return ret;
+         return frame;
       } else {
          return null;
       }
    }
 
+   /**
+    * Steps over the NUL that terminates a frame whose body was delimited by a content-length header. The byte
+    * following the body is required to be that terminator, so it is simply skipped.
+    */
+   protected void consumeBodyTerminator() throws ActiveMQStompException {
+      incrementReaderIndex();
+   }
+
+   protected void compactAccumulationBuffer() throws ActiveMQStompException {
+      if (writerIndex > readerIndex) {
+         if (accumulationBuffer[readerIndex] == NEW_LINE) {
+            incrementReaderIndex();
+         }
+
+         if (writerIndex > readerIndex) {
+            // there's more data still in the buffer that must be parsed
+            System.arraycopy(accumulationBuffer, readerIndex, accumulationBuffer, 0, writerIndex - readerIndex);
+         }
+      }
+
+      writerIndex = writerIndex - readerIndex;
+      readerIndex = 0;
+   }
+
    protected boolean parseHeaders() throws ActiveMQStompException {
-      if (headerBytesCopyStart == -1) {
-         headerBytesCopyStart = pos;
+      if (headerStartIndex == -1) {
+         headerStartIndex = readerIndex;
       }
 
       // Now the headers
    outer:
       while (true) {
-         byte b = workingBuffer[pos++];
+         byte b = accumulationBuffer[incrementReaderIndex()];
 
          switch (b) {
             case HEADER_SEPARATOR: {
                if (inHeaderName) {
-                  headerName = new String(workingBuffer, headerBytesCopyStart, pos - headerBytesCopyStart - 1);
+                  headerName = new String(accumulationBuffer, headerStartIndex, readerIndex - headerStartIndex - 1);
 
                   inHeaderName = false;
 
-                  headerBytesCopyStart = pos;
+                  headerStartIndex = readerIndex;
 
                   headerValueWhitespace = true;
                }
@@ -302,17 +390,15 @@ public class StompDecoder {
                   break outer;
                }
 
-               String headerValue = new String(workingBuffer, headerBytesCopyStart, pos - headerBytesCopyStart - 1);
+               String headerValue = new String(accumulationBuffer, headerStartIndex, readerIndex - headerStartIndex - 1);
 
                headers.put(headerName, headerValue);
 
-               if (headerName.equals(Stomp.Headers.CONTENT_LENGTH)) {
-                  contentLength = Integer.parseInt(headerValue);
-               }
+               handleContentLength(headerName, headerValue);
 
                whiteSpaceOnly = true;
 
-               headerBytesCopyStart = pos;
+               headerStartIndex = readerIndex;
 
                inHeaderName = true;
 
@@ -327,12 +413,10 @@ public class StompDecoder {
                   // trim off leading whitespace from header values.
                   // The STOMP spec examples seem to imply that whitespace should be trimmed although it is not
                   // explicit in the spec
-                  // Apache Artemis + StompConnect also seem to trim whitespace from header values.
+                  // Apache Artemis + StompConnect also seems to trim whitespace from header values.
                   // Trimming is problematic though if the user has set a header with a value which deliberately
-                  // has
-                  // leading whitespace since
-                  // this will be removed
-                  headerBytesCopyStart++;
+                  // has leading whitespace since this will be removed.
+                  headerStartIndex++;
                }
 
                break;
@@ -343,13 +427,43 @@ public class StompDecoder {
                headerValueWhitespace = false;
             }
          }
-         if (pos == data) {
+         if (readerIndex == writerIndex) {
             // Run out of data
 
             return false;
          }
       }
       return true;
+   }
+
+   protected void handleContentLength(String headerName, String headerValue) throws ActiveMQStompException {
+      if (Stomp.Headers.CONTENT_LENGTH.equals(headerName)) {
+         int declaredLength;
+         try {
+            declaredLength = Integer.parseInt(headerValue);
+         } catch (NumberFormatException e) {
+            declaredLength = -1;
+         }
+         if (declaredLength < 0) {
+            ActiveMQStompException error = BUNDLE.invalidContentLength(headerValue).setHandler(handler);
+            error.setCode(ActiveMQStompException.INVALID_CONTENT_LENGTH);
+            throw error;
+         }
+         rejectIfTooLarge(Math.addExact(readerIndex, declaredLength));
+         contentLength = declaredLength;
+      }
+   }
+
+   /**
+    * Drops EOLs that sit in front of the next command. They are legal between frames (1.1+ clients send them as
+    * heart-beats) and belong to no frame, so they must be discarded as they are consumed rather than left to be
+    * rescanned on every subsequent read and to count against the frame size limit.
+    */
+   protected void discardConsumedEOLs(int count) {
+      if (count > 0) {
+         System.arraycopy(accumulationBuffer, count, accumulationBuffer, 0, writerIndex - count);
+         writerIndex -= count;
+      }
    }
 
    protected boolean parseCommand() throws ActiveMQStompException {
@@ -361,10 +475,10 @@ public class StompDecoder {
       // next STOMP frame is read - we need to deal with this.
       // Besides, Stomp 1.2 allows for extra EOLs after NULL (i.e.
       // either "[\r]\n"s or "\n"s)
-      while (offset < data) {
-         if (workingBuffer[offset] == NEW_LINE) {
+      while (offset < writerIndex) {
+         if (accumulationBuffer[offset] == NEW_LINE) {
             nextChar = false;
-         } else if (workingBuffer[offset] == CR) {
+         } else if (accumulationBuffer[offset] == CR) {
             if (nextChar) {
                throw BUNDLE.invalidTwoCRs().setHandler(handler);
             }
@@ -379,25 +493,28 @@ public class StompDecoder {
          throw BUNDLE.badCRs().setHandler(handler);
       }
 
-      if (data < 4 + offset) {
+      discardConsumedEOLs(offset);
+      offset = 0;
+
+      if (writerIndex < 4) {
          // Need at least four bytes to identify the command
          // - up to 3 bytes for the command name + potentially another byte for a leading \n
          return false;
       }
 
-      byte b = workingBuffer[offset];
+      byte b = accumulationBuffer[offset];
 
       switch (b) {
          case A: {
-            if (workingBuffer[offset + 1] == B) {
-               if (!tryIncrement(offset + COMMAND_ABORT_LENGTH + 1)) {
+            if (accumulationBuffer[offset + 1] == B) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_ABORT_LENGTH + 1)) {
                   return false;
                }
 
                // ABORT
                command = COMMAND_ABORT;
             } else {
-               if (!tryIncrement(offset + COMMAND_ACK_LENGTH + 1)) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_ACK_LENGTH + 1)) {
                   return false;
                }
 
@@ -407,7 +524,7 @@ public class StompDecoder {
             break;
          }
          case B: {
-            if (!tryIncrement(offset + COMMAND_BEGIN_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_BEGIN_LENGTH + 1)) {
                return false;
             }
 
@@ -417,22 +534,22 @@ public class StompDecoder {
             break;
          }
          case C: {
-            if (workingBuffer[offset + 2] == M) {
-               if (!tryIncrement(offset + COMMAND_COMMIT_LENGTH + 1)) {
+            if (accumulationBuffer[offset + 2] == M) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_COMMIT_LENGTH + 1)) {
                   return false;
                }
 
                // COMMIT
                command = COMMAND_COMMIT;
-            } else if (workingBuffer[offset + 7] == E) {
-               if (!tryIncrement(offset + COMMAND_CONNECTED_LENGTH + 1)) {
+            } else if (accumulationBuffer[offset + 7] == E) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_CONNECTED_LENGTH + 1)) {
                   return false;
                }
 
                // CONNECTED
                command = COMMAND_CONNECTED;
             } else {
-               if (!tryIncrement(offset + COMMAND_CONNECT_LENGTH + 1)) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_CONNECT_LENGTH + 1)) {
                   return false;
                }
 
@@ -442,7 +559,7 @@ public class StompDecoder {
             break;
          }
          case D: {
-            if (!tryIncrement(offset + COMMAND_DISCONNECT_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_DISCONNECT_LENGTH + 1)) {
                return false;
             }
 
@@ -452,7 +569,7 @@ public class StompDecoder {
             break;
          }
          case R: {
-            if (!tryIncrement(offset + COMMAND_RECEIPT_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_RECEIPT_LENGTH + 1)) {
                return false;
             }
 
@@ -462,7 +579,7 @@ public class StompDecoder {
             break;
          }
          case E: {
-            if (!tryIncrement(offset + COMMAND_ERROR_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_ERROR_LENGTH + 1)) {
                return false;
             }
 
@@ -472,7 +589,7 @@ public class StompDecoder {
             break;
          }
          case M: {
-            if (!tryIncrement(offset + COMMAND_MESSAGE_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_MESSAGE_LENGTH + 1)) {
                return false;
             }
 
@@ -482,22 +599,22 @@ public class StompDecoder {
             break;
          }
          case S: {
-            if (workingBuffer[offset + 1] == E) {
-               if (!tryIncrement(offset + COMMAND_SEND_LENGTH + 1)) {
+            if (accumulationBuffer[offset + 1] == E) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_SEND_LENGTH + 1)) {
                   return false;
                }
 
                // SEND
                command = COMMAND_SEND;
-            } else if (workingBuffer[offset + 1] == T) {
-               if (!tryIncrement(offset + COMMAND_STOMP_LENGTH + 1)) {
+            } else if (accumulationBuffer[offset + 1] == T) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_STOMP_LENGTH + 1)) {
                   return false;
                }
 
                // STOMP
                command = COMMAND_STOMP;
             } else {
-               if (!tryIncrement(offset + COMMAND_SUBSCRIBE_LENGTH + 1)) {
+               if (!tryIncrementReaderIndex(offset + COMMAND_SUBSCRIBE_LENGTH + 1)) {
                   return false;
                }
 
@@ -507,7 +624,7 @@ public class StompDecoder {
             break;
          }
          case U: {
-            if (!tryIncrement(offset + COMMAND_UNSUBSCRIBE_LENGTH + 1)) {
+            if (!tryIncrementReaderIndex(offset + COMMAND_UNSUBSCRIBE_LENGTH + 1)) {
                return false;
             }
 
@@ -522,11 +639,12 @@ public class StompDecoder {
       }
 
       // Sanity check
-      if (workingBuffer[pos - 1] != NEW_LINE) {
+      byte expectedNewLine = accumulationBuffer[readerIndex - 1];
+      if (expectedNewLine != NEW_LINE) {
          //give a signal to try other versions
-         ActiveMQStompException error = BUNDLE.notValidNewLine(workingBuffer[pos - 1]).setHandler(handler);
+         ActiveMQStompException error = BUNDLE.notValidNewLine(expectedNewLine).setHandler(handler);
          error.setCode(ActiveMQStompException.INVALID_EOL_V10);
-         error.setBody(BUNDLE.unexpectedNewLine(workingBuffer[pos - 1]));
+         error.setBody(BUNDLE.unexpectedNewLine(expectedNewLine));
          throw error;
       }
 
@@ -534,20 +652,21 @@ public class StompDecoder {
    }
 
    public void throwInvalid() throws ActiveMQStompException {
-      ActiveMQStompException error = BUNDLE.invalidCommand(this.dumpByteArray(workingBuffer)).setHandler(handler);
+      String byteArrayDump = this.dumpByteArray(accumulationBuffer);
+      ActiveMQStompException error = BUNDLE.invalidCommand(byteArrayDump).setHandler(handler);
       error.setCode(ActiveMQStompException.INVALID_COMMAND);
-      error.setBody(BUNDLE.invalidFrame(this.dumpByteArray(workingBuffer)));
+      error.setBody(BUNDLE.invalidFrame(byteArrayDump));
       throw error;
    }
 
    public void init() {
-      pos = 0;
+      readerIndex = 0;
 
       command = null;
 
       headers = new HashMap<>();
 
-      this.headerBytesCopyStart = -1;
+      this.headerStartIndex = -1;
 
       readingHeaders = true;
 
@@ -563,23 +682,22 @@ public class StompDecoder {
 
       contentType = null;
 
-      bodyStart = -1;
+      bodyStartIndex = -1;
    }
 
-   public void resizeWorking(final int newSize) {
-      byte[] oldBuffer = workingBuffer;
-
-      workingBuffer = new byte[newSize];
-
-      System.arraycopy(oldBuffer, 0, workingBuffer, 0, oldBuffer.length);
+   private void resizeAccumulationBuffer(int requiredCapacity, int bytesToRead) {
+      int maxCapacity = Math.max(requiredCapacity, Math.addExact(getCurrentMaxFrameSize(), bytesToRead));
+      byte[] oldBuffer = accumulationBuffer;
+      accumulationBuffer = new byte[ByteBufAllocator.DEFAULT.calculateNewCapacity(requiredCapacity, maxCapacity)];
+      System.arraycopy(oldBuffer, 0, accumulationBuffer, 0, oldBuffer.length);
    }
 
-   public boolean tryIncrement(final int length) {
-      if (pos + length >= data) {
+   protected boolean tryIncrementReaderIndex(final int delta) throws ActiveMQStompException {
+      checkDelta(delta);
+      if (Math.addExact(readerIndex, delta) >= writerIndex) {
          return false;
       } else {
-         pos += length;
-
+         incrementReaderIndex(delta);
          return true;
       }
    }
@@ -587,7 +705,7 @@ public class StompDecoder {
    private String dumpByteArray(final byte[] bytes) {
       StringBuilder str = new StringBuilder();
 
-      for (int i = 0; i < data; i++) {
+      for (int i = 0; i < writerIndex; i++) {
          char b = (char) bytes[i];
 
          if (b < 33 || b > 136) {

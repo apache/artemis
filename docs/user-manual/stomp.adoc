@@ -232,7 +232,7 @@ For example, if you wanted to configure a durable subscription on the address `m
 
 == Handling of Large Messages with STOMP
 
-STOMP clients may send very large frame bodies which can exceed the size of the broker's internal buffer, causing unexpected errors.
+STOMP clients may send very large frame bodies which can exceed the size of the broker's internal journal buffer, causing unexpected errors.
 To prevent this situation from happening, the broker provides a STOMP configuration attribute `stompMinLargeMessageSize`.
 This attribute can be configured inside a stomp acceptor, as a parameter.
 For example:
@@ -249,6 +249,52 @@ When a large message is delivered to a STOMP consumer, the broker will automatic
 
 If a large message is compressed, the server will uncompressed it before sending it to stomp clients.
 The default value of `stompMinLargeMessageSize` is the same as the default value of xref:large-messages.adoc#configuring-the-core-client[minLargeMessageSize].
+
+=== Limiting the Size of a STOMP Frame
+
+As a STOMP frame arrives from the network it's accumulated, byte by byte, in an internal per-connection buffer until the broker has received the whole thing (headers and body).
+The broker applies limits on how large this buffer is allowed to grow before and after connection establishment:
+
+stompInitialMaxFrameSize::
+Applies to `CONNECT` and `STOMP` frames, before the client is fully connected and potentially authenticated.
+Defaults to `4096` (i.e. 4KiB).
+stompMaxFrameSize::
+Applies after the STOMP connection has been fully established and potentially authenticated, allowing larger payloads in `MESSAGE` and `SEND` frames.
+Defaults to `1048576` (i.e. 1MiB).
+
+Both must be greater than `0` and no greater than `1073741824` (i.e. 1GiB).
+A value outside that range is rejected.
+
+For example:
+
+[,xml]
+----
+<acceptor name="stomp-acceptor">tcp://localhost:61613?protocols=STOMP;stompInitialMaxFrameSize=65536;stompMaxFrameSize=1048576</acceptor>
+----
+
+If a single frame exceeds the applicable limit the broker sends an `ERROR` frame to the client (where possible) and closes the connection.
+
+==== Content-Length Header Validation
+
+When a STOMP frame includes a `content-length` header, the broker validates.
+If it exceeds `stompMaxFrameSize`, the connection is closed immediately, before any body data is read.
+This validation occurs during frame header parsing, so oversized declarations are caught as early as possible, minimizing broker resource consumption.
+
+==== Frame Size vs. Message Size
+
+The frame size limits are easy to confuse with `stompMinLargeMessageSize`, since all three relate to frame/message sizes but apply at different points:
+
+* `stompInitialMaxFrameSize` applies *while* a pre-auth `CONNECT`/`STOMP` frame is being assembled off the wire.
+It's a hard ceiling on how much data the broker will buffer for these control frames; anything over that limit is rejected outright.
+* `stompMaxFrameSize` applies *while* authenticated data frames (`SEND`, `MESSAGE`) are being assembled off the wire.
+It's a hard ceiling on how much data the broker will buffer for these frames; anything over that limit is rejected outright.
+* `stompMinLargeMessageSize` only comes into play *after* a frame has been decoded in full off the wire.
+It controls how the broker stores an already-decoded message (as a normal in-memory message, or, once the body is large enough, as a large message on disk).
+It never rejects anything based on size.
+
+Keep in mind, if `stompMaxFrameSize` is lower than `stompMinLargeMessageSize` then no frame can ever grow large enough to be handled as a large message.
+
+`stompMaxFrameSize` should also not be confused with the `webSocketMaxFramePayloadLength` parameter described in the <<websockets,following section>>, which limits the size of a single _WebSocket_ frame rather than a whole _STOMP_ frame.
 
 == WebSockets
 
@@ -273,6 +319,10 @@ The payload length of Web Socket frames can vary between client implementations.
 By default the broker will accept frames with a payload length of 65,536.
 If the client needs to send payloads longer than this in a single frame this length can be adjusted by using the `webSocketMaxFramePayloadLength` URL parameter on the acceptor.
 In previous version this was configured via the similarly named `stompMaxFramePayloadLength` acceptor URL parameter.
+
+`webSocketMaxFramePayloadLength` bounds a single _WebSocket_ frame, i.e. one chunk of the underlying WebSocket transport, not the STOMP frame carried inside it.
+This is a different, lower-level concern than the `stompMaxFrameSize` parameter described in <<limiting-the-size-of-a-stomp-frame,Limiting the Size of a STOMP Frame>>, which bounds the fully assembled STOMP frame regardless of how many WebSocket frames (or TCP packets) it took to deliver it.
+Most STOMP-over-WebSocket client libraries send an entire STOMP frame as a single WebSocket frame, so in practice `webSocketMaxFramePayloadLength` is often the limit that a browser-based client hits first; `stompMaxFrameSize` still applies underneath it as the broker-wide backstop for every STOMP acceptor, WebSocket or not.
 
 Web Socket frames can be encoded as either https://datatracker.ietf.org/doc/html/rfc6455#section-11.8[binary or text].
 By default the broker encodes them as binary.

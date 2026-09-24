@@ -342,6 +342,32 @@ public class TransportConstants {
 
    public static final String STOMP_MIN_LARGE_MESSAGE_SIZE = "stompMinLargeMessageSize";
 
+   /**
+    * Maximum size, in bytes, of a single STOMP frame the decoder will buffer while accumulating it from the wire. This
+    * bounds memory usage for a connection that never terminates a frame. Not to be confused with the deprecated
+    * {@link #STOMP_MAX_FRAME_PAYLOAD_LENGTH} or {@link #WEB_SOCKET_MAX_FRAME_PAYLOAD_LENGTH}, which only apply to STOMP
+    * over WebSocket.
+    */
+   public static final String STOMP_MAX_FRAME_SIZE = "stompMaxFrameSize";
+
+   public static final int DEFAULT_STOMP_MAX_FRAME_SIZE = 1024 * 1024;
+
+   /**
+    * Maximum size, in bytes, of a single STOMP frame the decoder will buffer while accumulating it from the wire before
+    * the connection attempt (and potentially authorization) succeeds. After the connection attempt succeeds,
+    * {@link #STOMP_MAX_FRAME_SIZE} applies to all frames, allowing larger payloads (e.g. in SEND frames).
+    */
+   public static final String STOMP_INITIAL_MAX_FRAME_SIZE = "stompInitialMaxFrameSize";
+
+   public static final int DEFAULT_STOMP_INITIAL_MAX_FRAME_SIZE = 4 * 1024;
+
+   /**
+    * Upper bound accepted for {@link #STOMP_MAX_FRAME_SIZE} and {@link #STOMP_INITIAL_MAX_FRAME_SIZE}. Far larger than
+    * any practical frame, while leaving the decoder room to add a transport read to the limit without overflowing an
+    * {@code int}.
+    */
+   public static final int MAX_CONFIGURABLE_STOMP_FRAME_SIZE = 1024 * 1024 * 1024;
+
    public static final String NETTY_CONNECT_TIMEOUT = "connect-timeout-millis";
 
    public static final int DEFAULT_NETTY_CONNECT_TIMEOUT = -1;
@@ -480,6 +506,8 @@ public class TransportConstants {
       allowableAcceptorKeys.add(TransportConstants.STOMP_CONSUMER_WINDOW_SIZE);
       allowableAcceptorKeys.add(TransportConstants.STOMP_MIN_LARGE_MESSAGE_SIZE_DEPRECATED);
       allowableAcceptorKeys.add(TransportConstants.STOMP_MIN_LARGE_MESSAGE_SIZE);
+      allowableAcceptorKeys.add(TransportConstants.STOMP_MAX_FRAME_SIZE);
+      allowableAcceptorKeys.add(TransportConstants.STOMP_INITIAL_MAX_FRAME_SIZE);
       allowableAcceptorKeys.add(TransportConstants.CONNECTION_TTL);
       allowableAcceptorKeys.add(TransportConstants.CONNECTION_TTL_MAX);
       allowableAcceptorKeys.add(TransportConstants.CONNECTION_TTL_MIN);

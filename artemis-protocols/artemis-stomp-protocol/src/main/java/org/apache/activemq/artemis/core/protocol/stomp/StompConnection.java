@@ -85,6 +85,12 @@ public final class StompConnection extends AbstractRemotingConnection {
 
    private final int minLargeMessageSize;
 
+   private final int initialMaxFrameSize;
+
+   private final int maxFrameSize;
+
+   private volatile boolean connectProcessed;
+
    private StompVersions version;
 
    private VersionedStompFrameHandler frameHandler;
@@ -121,6 +127,8 @@ public final class StompConnection extends AbstractRemotingConnection {
                break;
             case ActiveMQStompException.INVALID_COMMAND:
             case ActiveMQStompException.UNDEFINED_ESCAPE:
+            case ActiveMQStompException.FRAME_TOO_LARGE:
+            case ActiveMQStompException.INVALID_CONTENT_LENGTH:
                frameHandler.onError(e);
                break;
             default:
@@ -152,12 +160,17 @@ public final class StompConnection extends AbstractRemotingConnection {
 
       this.manager = manager;
 
-      this.frameHandler = new StompFrameHandlerV10(this, scheduledExecutorService, executorFactory);
-
       this.acceptorUsed = acceptorUsed;
 
       this.enableMessageID = ConfigurationHelper.getBooleanProperty(TransportConstants.STOMP_ENABLE_MESSAGE_ID_DEPRECATED, false, acceptorUsed.getConfiguration()) || ConfigurationHelper.getBooleanProperty(TransportConstants.STOMP_ENABLE_MESSAGE_ID, false, acceptorUsed.getConfiguration());
       this.minLargeMessageSize = ConfigurationHelper.getIntProperty(TransportConstants.STOMP_MIN_LARGE_MESSAGE_SIZE, ConfigurationHelper.getIntProperty(TransportConstants.STOMP_MIN_LARGE_MESSAGE_SIZE_DEPRECATED, ActiveMQClient.DEFAULT_MIN_LARGE_MESSAGE_SIZE, acceptorUsed.getConfiguration()), acceptorUsed.getConfiguration());
+      // validated by StompProtocolManagerFactory when the acceptor is created
+      this.initialMaxFrameSize = ConfigurationHelper.getIntProperty(TransportConstants.STOMP_INITIAL_MAX_FRAME_SIZE, TransportConstants.DEFAULT_STOMP_INITIAL_MAX_FRAME_SIZE, acceptorUsed.getConfiguration());
+      this.maxFrameSize = ConfigurationHelper.getIntProperty(TransportConstants.STOMP_MAX_FRAME_SIZE, TransportConstants.DEFAULT_STOMP_MAX_FRAME_SIZE, acceptorUsed.getConfiguration());
+      this.connectProcessed = false;
+
+      // constructed last as StompFrameHandlerV10 builds a StompDecoder which reads the fields above
+      this.frameHandler = new StompFrameHandlerV10(this, scheduledExecutorService, executorFactory);
    }
 
    @Override
@@ -644,6 +657,22 @@ public final class StompConnection extends AbstractRemotingConnection {
 
    public int getMinLargeMessageSize() {
       return minLargeMessageSize;
+   }
+
+   public int getInitialMaxFrameSize() {
+      return initialMaxFrameSize;
+   }
+
+   public int getMaxFrameSize() {
+      return maxFrameSize;
+   }
+
+   public boolean isConnectProcessed() {
+      return connectProcessed;
+   }
+
+   public void setConnectProcessed(boolean processed) {
+      this.connectProcessed = processed;
    }
 
    public StompProtocolManager getManager() {
