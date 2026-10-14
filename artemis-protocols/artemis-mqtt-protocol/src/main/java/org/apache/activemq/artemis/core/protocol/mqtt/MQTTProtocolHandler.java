@@ -272,9 +272,20 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
          return;
       }
 
-      session.getConnection().setClientID(connect.payload().clientIdentifier());
-      if (!validateClientID(connect.variableHeader().isCleanSession())) {
-         return;
+      // Set the client ID on the connection before auth so custom SecurityManager implementations can access it.
+      String inputClientId = connect.payload().clientIdentifier();
+      if (inputClientId == null || inputClientId.isEmpty()) {
+         // [MQTT-3.1.3-7] [MQTT-3.1.3-6] If client does not specify a client ID and clean session is set to 1 create it.
+         if (connect.variableHeader().isCleanSession()) {
+            session.getConnection().setClientID(UUID.randomUUID().toString());
+            session.getConnection().setClientIdAssignedByBroker(true);
+         } else {
+            // [MQTT-3.1.3-8] Return ID rejected and disconnect if clean session = false and client id is null
+            handleInvalidClientId();
+            return;
+         }
+      } else {
+         session.getConnection().setClientID(inputClientId);
       }
 
       // Perform authentication *before* attempting redirection because redirection may be based on the user's role.
@@ -608,27 +619,12 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       return new Pair<>(result, validatedUser);
    }
 
-   private boolean validateClientID(boolean isCleanSession) {
-      if (session.getConnection().getClientID() == null || session.getConnection().getClientID().isEmpty()) {
-         // [MQTT-3.1.3-7] [MQTT-3.1.3-6] If client does not specify a client ID and clean session is set to 1 create it.
-         if (isCleanSession) {
-            session.getConnection().setClientID(UUID.randomUUID().toString());
-            session.getConnection().setClientIdAssignedByBroker(true);
-         } else {
-            // [MQTT-3.1.3-8] Return ID rejected and disconnect if clean session = false and client id is null
-            return handleInvalidClientId();
-         }
-      }
-      return true;
-   }
-
-   private boolean handleInvalidClientId() {
+   private void handleInvalidClientId() {
       if (session.getVersion() == MQTTVersion.MQTT_5) {
          session.getProtocolHandler().sendConnack(MQTTReasonCodes.CLIENT_IDENTIFIER_NOT_VALID);
       } else {
          session.getProtocolHandler().sendConnack(MQTTReasonCodes.IDENTIFIER_REJECTED_3);
       }
       disconnect();
-      return false;
    }
 }

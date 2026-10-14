@@ -79,6 +79,7 @@ import org.slf4j.LoggerFactory;
 
 import static java.util.Collections.singletonList;
 import static org.apache.activemq.artemis.core.protocol.mqtt.MQTTProtocolManagerFactory.MQTT_PROTOCOL_NAME;
+import static org.eclipse.paho.mqttv5.client.MqttClientException.REASON_CODE_CLIENT_ALREADY_DISCONNECTED;
 
 public class MQTT5TestSupport extends ActiveMQTestBase {
 
@@ -457,6 +458,9 @@ public class MQTT5TestSupport extends ActiveMQTestBase {
             client.disconnect();
             return true;
          } catch (MqttException e) {
+            if (e.getReasonCode() == REASON_CODE_CLIENT_ALREADY_DISCONNECTED) {
+               return true;
+            }
             return false;
          }
       }, 2000, 10);
