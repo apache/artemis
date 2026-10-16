@@ -175,22 +175,28 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
       securityRepository.unRegisterListener(this);
    }
 
+   /**
+    * {@inheritDoc}
+    */
    @Override
-   public String authenticate(final String user,
+   public AuthenticationResult authenticate(final String user,
                               final String password,
                               RemotingConnection connection) throws Exception {
       return authenticate(user, password, connection, null);
    }
 
+   /**
+    * {@inheritDoc}
+    */
    @Override
-   public String authenticate(final String user,
+   public AuthenticationResult authenticate(final String user,
                               final String password,
                               RemotingConnection connection,
-                              String securityDomain) throws Exception {
+                              String securityDomain) throws ActiveMQSecurityException, Exception {
       if (securityEnabled) {
          String validatedUser = handleClusterAuthentication(user, password, connection);
          if (validatedUser != null) {
-            return validatedUser;
+            return new AuthenticationResult(validatedUser, true);
          }
          boolean userIsValid = false;
          boolean check = true;
@@ -259,7 +265,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
          }
 
          AUTHENTICATION_SUCCESS_COUNT_UPDATER.incrementAndGet(this);
-         return validatedUser;
+         return new AuthenticationResult(validatedUser, false);
       }
 
       return null;

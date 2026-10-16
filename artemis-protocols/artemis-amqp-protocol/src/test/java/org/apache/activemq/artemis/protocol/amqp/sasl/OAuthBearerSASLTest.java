@@ -39,7 +39,7 @@ public class OAuthBearerSASLTest {
    public void properOAUTHBEARERSASL() throws Exception {
       SecurityStore securityStore = mock(SecurityStore.class);
       when(securityStore.isSecurityEnabled()).thenReturn(true);
-      when(securityStore.authenticate("me", "JWT-token", null, null)).thenReturn("OK");
+      when(securityStore.authenticate("me", "JWT-token", null, null)).thenReturn(new SecurityStore.AuthenticationResult("OK", false));
       OAuthBearerSASL sasl = new OAuthBearerSASL(securityStore, null, null);
       assertNull(sasl.processSASL(String.format("n,a=%s,\001host=localhost\001port=1234\001auth=Bearer %s\001\001", "me", "JWT-token").getBytes()));
 

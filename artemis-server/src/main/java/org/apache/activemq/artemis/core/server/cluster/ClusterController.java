@@ -47,6 +47,7 @@ import org.apache.activemq.artemis.core.protocol.core.impl.wireformat.ClusterCon
 import org.apache.activemq.artemis.core.protocol.core.impl.wireformat.ClusterConnectReplyMessage;
 import org.apache.activemq.artemis.core.protocol.core.impl.wireformat.NodeAnnounceMessage;
 import org.apache.activemq.artemis.core.protocol.core.impl.wireformat.ScaleDownAnnounceMessage;
+import org.apache.activemq.artemis.core.security.SecurityStore;
 import org.apache.activemq.artemis.core.server.ActiveMQComponent;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.ActiveMQServerLogger;
@@ -418,8 +419,10 @@ public class ClusterController implements ActiveMQComponent {
 
                boolean userIsValid = false;
                try {
-                  server.validateUser(msg.getClusterUser(), msg.getClusterPassword(), remotingConnection, null);
-                  userIsValid = true;
+                  SecurityStore.AuthenticationResult authResult = server.getSecurityStore().authenticate(msg.getClusterUser(), msg.getClusterPassword(), remotingConnection, null);
+                  if (authResult == null || authResult.isClusterUser()) {
+                     userIsValid = true;
+                  }
                } catch (Exception e) {
                   // cluster user isn't valid
                   logger.debug("Failed to validate user: {}", msg.getClusterUser(), e);

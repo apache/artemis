@@ -79,7 +79,7 @@ public class AMQPConnectionCallbackTest {
       callback.setProtonConnectionDelegate(connectionDelegate);
 
       // Make it succeed
-      Mockito.when(securityStore.authenticate(Mockito.any(), Mockito.any(), Mockito.any())).thenReturn("validatedAnonUser");
+      Mockito.when(securityStore.authenticate(Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(new SecurityStore.AuthenticationResult("validatedAnonUser", false));
 
       // Verify result and expected args are passed
       assertTrue(callback.isSupportsAnonymous());

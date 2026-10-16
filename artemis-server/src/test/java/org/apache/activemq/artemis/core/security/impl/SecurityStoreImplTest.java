@@ -35,6 +35,7 @@ import org.apache.activemq.artemis.core.remoting.server.RemotingService;
 import org.apache.activemq.artemis.core.security.CheckType;
 import org.apache.activemq.artemis.core.security.Role;
 import org.apache.activemq.artemis.core.security.SecurityAuth;
+import org.apache.activemq.artemis.core.security.SecurityStore;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.management.Notification;
 import org.apache.activemq.artemis.core.server.management.NotificationService;
@@ -152,7 +153,7 @@ public class SecurityStoreImplTest {
       final String user = RandomUtil.randomUUIDString();
       SecurityStoreImpl securityStore = getSecurityStore(permitAll, 0, 0);
       assertNull(securityStore.getAuthenticationCache());
-      assertEquals(user, securityStore.authenticate(user, RandomUtil.randomUUIDString(), null));
+      assertEquals(user, securityStore.authenticate(user, RandomUtil.randomUUIDString(), null).validatedUser());
       assertEquals(0, securityStore.getAuthenticationCacheSize());
       securityStore.invalidateAuthenticationCache(); // ensure this doesn't throw an NPE
 
@@ -886,8 +887,9 @@ public class SecurityStoreImplTest {
       final String clusterPassword = "customClusterPassword";
       SecurityStoreImpl securityStore = getSecurityStore(permitAll, clusterUser, clusterPassword, 10, 10);
 
-      String result = securityStore.authenticate(clusterUser, clusterPassword, Mockito.mock(RemotingConnection.class), null);
-      assertEquals(clusterUser, result);
+      SecurityStore.AuthenticationResult result = securityStore.authenticate(clusterUser, clusterPassword, Mockito.mock(RemotingConnection.class), null);
+      assertEquals(clusterUser, result.validatedUser());
+      assertTrue(result.isClusterUser());
       assertEquals(1, securityStore.getAuthenticationSuccessCount());
    }
 
@@ -913,8 +915,9 @@ public class SecurityStoreImplTest {
 
       String normalUser = "normalUser";
       String normalPassword = "normalPassword";
-      String result = securityStore.authenticate(normalUser, normalPassword, Mockito.mock(RemotingConnection.class), null);
-      assertEquals(normalUser, result);
+      SecurityStore.AuthenticationResult result = securityStore.authenticate(normalUser, normalPassword, Mockito.mock(RemotingConnection.class), null);
+      assertEquals(normalUser, result.validatedUser());
+      assertFalse(result.isClusterUser());
       assertEquals(1, securityStore.getAuthenticationSuccessCount());
    }
 

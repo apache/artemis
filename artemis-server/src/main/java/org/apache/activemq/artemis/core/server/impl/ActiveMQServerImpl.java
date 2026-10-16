@@ -1913,7 +1913,12 @@ public class ActiveMQServerImpl implements ActiveMQServer {
       String validatedUser = "";
 
       if (securityStore != null) {
-         validatedUser = securityStore.authenticate(username, password, connection, securityDomain);
+         SecurityStore.AuthenticationResult authResult = securityStore.authenticate(username, password, connection, securityDomain);
+         if (authResult == null) {
+            validatedUser = null;
+         } else {
+            validatedUser = authResult.validatedUser();
+         }
       }
       return validatedUser;
    }

@@ -17,14 +17,39 @@
 package org.apache.activemq.artemis.core.security;
 
 import javax.security.auth.Subject;
+
+import org.apache.activemq.artemis.api.core.ActiveMQSecurityException;
 import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.spi.core.protocol.RemotingConnection;
 
 public interface SecurityStore {
 
-   String authenticate(String user, String password, RemotingConnection remotingConnection) throws Exception;
+   /**
+    * @param validatedUser the name of user which was validated
+    * @param isClusterUser whether this user is the administratively defined "cluster user"
+    */
+   record AuthenticationResult(String validatedUser, boolean isClusterUser) {}
 
-   String authenticate(String user, String password, RemotingConnection remotingConnection, String securityDomain) throws Exception;
+   /**
+    * Equivalent to {@link #authenticate(String, String, RemotingConnection, String)} with {@code securityDomain} set to
+    * {@code null}.
+    *
+    * @see #authenticate(String, String, RemotingConnection, String)
+    */
+   AuthenticationResult authenticate(String user, String password, RemotingConnection remotingConnection) throws Exception;
+
+   /**
+    * Authenticates a user with their credentials.
+    *
+    * @param user               the username to authenticate; may be null
+    * @param password           the password to validate; may be null
+    * @param remotingConnection the connection making the authentication request; may be null
+    * @param securityDomain     the security domain to use for authentication; may be null
+    * @return the {@link AuthenticationResult}, or {@code null} if security is disabled
+    * @throws ActiveMQSecurityException if authentication fails (wrong credentials, failed validation)
+    * @throws Exception                 if other errors occur during authentication
+    */
+   AuthenticationResult authenticate(String user, String password, RemotingConnection remotingConnection, String securityDomain) throws ActiveMQSecurityException, Exception;
 
    void check(SimpleString address, CheckType checkType, SecurityAuth session) throws Exception;
 

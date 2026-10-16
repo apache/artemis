@@ -39,7 +39,7 @@ public class XOAuth2SASLTest {
    public void properXOAUTH2SASL() throws Exception {
       SecurityStore securityStore = mock(SecurityStore.class);
       when(securityStore.isSecurityEnabled()).thenReturn(true);
-      when(securityStore.authenticate("me", "JWT-token", null, null)).thenReturn("OK");
+      when(securityStore.authenticate("me", "JWT-token", null, null)).thenReturn(new SecurityStore.AuthenticationResult("OK", false));
       XOAuth2SASL sasl = new XOAuth2SASL(securityStore, null, null);
       assertNull(sasl.processSASL(String.format("user=%s\001auth=Bearer %s\001\001", "me", "JWT-token").getBytes()));
 
