@@ -311,4 +311,4 @@ Both return values contain the following data:
 * `nodeID`: the UUID of the broker
 * `local`: whether the target is the local broker hosting the router
 
-This API can be accessed over xref:management.adoc#exposing-jmx-using-jolokia[HTTP via Jolokia].
+This API can be accessed over xref:management.adoc#management-via-http[HTTP via Jolokia].

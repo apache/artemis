@@ -276,7 +276,7 @@
             </xsd:annotation>
          </xsd:element>
 
-         <xsd:element name="jmx-domain" type="xsd:string" default="org.apache.activemq" maxOccurs="1" minOccurs="0">
+         <xsd:element name="jmx-domain" type="xsd:string" default="org.apache.activemq.artemis" maxOccurs="1" minOccurs="0">
             <xsd:annotation>
                <xsd:documentation>
                   the JMX domain used to registered Apache Artemis MBeans in the MBeanServer

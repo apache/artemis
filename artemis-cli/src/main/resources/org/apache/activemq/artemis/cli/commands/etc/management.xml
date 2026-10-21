@@ -16,7 +16,6 @@
   ~ limitations under the License.
   -->
 <management-context xmlns="http://activemq.apache.org/schema">
-   <!--<connector connector-port="1099"/>-->
    <authorisation>
       <default-access>
          <!--

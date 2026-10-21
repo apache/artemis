@@ -376,7 +376,7 @@ xref:logging.adoc#logging[logging config] like levels, log file locations, etc.
 login.config:: standard Java configuration for JAAS xref:security.adoc#authentication-authorization[security]
 
 management.xml::
-remote connectivity and xref:management.adoc#role-based-authorisation-for-jmx[security for JMX MBeans]
+xref:management.adoc#configuring-rbac-in-management-xml[role-based access control for management]
 
 === Bootstrap Configuration File
 

@@ -37,7 +37,7 @@ A security report against project version _N_ is triaged against the model *as i
 Artemis distinguishes between two main client actors (network/API callers):
 
 * *Messaging* — send and consume messages via supported messaging protocols
-* *Management* — invoke management operations via web console, JMX, Jolokia HTTP, or management messages
+* *Management* — invoke management operations via web console, Jolokia HTTP, or management messages
 
 ==== Operator actor
 
@@ -61,8 +61,8 @@ This is not a "client" actor because there is no network call; the operator inte
 | *Yes*
 
 | Management APIs
-| JMX MBeans, Jolokia HTTP, Management messages
-| Yes — network (JMX/HTTP), local JMX
+| Jolokia HTTP, Management messages
+| Yes — network (HTTP)
 | *Yes*
 
 | Client Libraries
@@ -91,6 +91,12 @@ This is not a "client" actor because there is no network call; the operator inte
 
 * Third-party dependencies (Netty, JGroups, etc.) — threat-modeled separately by their respective projects.
 
+=== Management interfaces not covered
+
+* *JMX connections* to the broker's MBean server are out of scope, whether they originate from another host or from `localhost`.
+Findings against JMX reachability, authentication, or the underlying RMI transport are triaged as `OUT-OF-SCOPE`.
+Operators requiring remote management should use Jolokia HTTP, the web console, or management messages, which are covered by this threat model.
+
 == Trust Boundaries and Data Flow
 
 === Primary trust boundary
@@ -101,7 +107,7 @@ Data enters the broker via:
 HTTP connections can upgrade to Core protocol.
 AMQP, MQTT, and STOMP support WebSocket as a transport.
 Beyond these specific upgrade/transport paths, protocol switching is not allowed.
-. *Management interfaces* (JMX, Jolokia HTTP, management messages) from management clients
+. *Management interfaces* (Jolokia HTTP, management messages) from management clients.
 . *Filesystem reads* (configuration files, journal replay, paged messages) by operator or broker process
 
 === Trust transitions
@@ -189,7 +195,7 @@ Unauthenticated connection attempts are rejected at the protocol level (e.g., MQ
 However, the attacker can still establish network connections and send protocol frames/packets up to the authentication step; attempt authentication with guessed credentials; attempt DoS via connection exhaustion or malformed input during connection or authentication phase.
 . *Authenticated messaging client (low-privilege):* Has valid credentials but limited authorization (e.g., can send to specific addresses but not manage the broker).
 Can attempt privilege escalation via protocol exploits or misuse of broker features.
-. *Authenticated management client (low-privilege):* Has valid credentials but limited authorization; connects via web console, JMX, Jolokia HTTP, or management messages.
+. *Authenticated management client (low-privilege):* Has valid credentials but limited authorization; connects via web console, Jolokia HTTP, or management messages.
 Can potentially read broker state and metrics, enumerate queues, addresses, connections, and consumers, view message counts, etc.; monitor broker performance.
 Can attempt to exploit management API vulnerabilities to gain elevated privileges; denial of service via management interface abuse.
 
@@ -253,7 +259,7 @@ Recommended for internet-facing brokers or environments with untrusted networks.
 . *Restrict filesystem access:* Ensure read/write access to the broker's instance directory (and all sub-directories) is restricted to trusted operators.
 Among other things, the instance directory includes all configuration, message data, and logs for the broker so protecting it is critical for security.
 For example, an attacker who can write to `broker.xml` can reconfigure `security-settings` and bypass all authorization.
-. *Restrict management interface access:* JMX is not exposed on the network by default whereas Jolokia HTTP and the web console are exposed on localhost by default.
+. *Restrict management interface access:* Jolokia HTTP and the web console are exposed on localhost by default.
 Ensure authentication and TLS are enabled; prefer localhost-only binding for management interfaces exposed to untrusted networks.
 . *Review and harden JAAS configuration:* If using JAAS, ensure login modules are correctly configured and credentials are not embedded in cleartext files with world-readable permissions.
 . *Set resource limits at OS level:* Configure ulimits (file descriptors, memory) to prevent resource exhaustion.

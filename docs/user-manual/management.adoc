@@ -6,18 +6,15 @@
 {project-name-full} has an extensive _management API_ that allows a user to modify a server's configuration, create new resources (e.g. addresses and queues), inspect these resources (e.g. how many messages are currently held in a queue), and interact with them (e.g. to remove messages from a queue).
 Management _notifications_ are also sent for various events.
 
+Under the covers we use Java Management Extensions (JMX) to implement this API.
 There are numerous ways to access the management API:
 
-* Using JMX -- _JMX_ is the standard way to manage Java applications
-* Using Jolokia -- Jolokia exposes the JMX API of an application through an _HTTP interface_
-* Using the Core Client -- management operations are sent to the broker using _Core Client messages_
-* Using any JMS Client -- management operations are sent to Apache Artemis server using _JMS Client messages_
-* Web Console -- a web application which provides a graphical interface to the management API.
+* Web Console -- a xref:management-console.adoc#management-console[web application] which provides a graphical interface which leverages the management API.
+* HTTP -- Jolokia exposes the JMX API of an application through an _HTTP interface_
+* Core Client -- management operations are sent to the broker using _Core Client messages_
+* Core JMS Client -- management operations are sent to the broker using _Core JMS Client messages_
 
-Although there are four different ways to manage the broker, each API supports the same functionality.
-If it is possible to manage a resource using JMX it is also possible to achieve the same result using Core messages.
-
-Besides these four management interfaces, a xref:management-console.adoc#management-console[Web Console] and a Command Line _management utility_ are also available to administrators.
+There is also a limited set of xref:using-cli.adoc#command-line-interface[_management utilities_] which provides a command-line option for administrators.
 
 The choice depends on your requirements, your application settings, and your environment to decide which way suits you best.
 
@@ -217,12 +214,20 @@ Broadcast groups parameters can be retrieved using the `BroadcastGroupControl` a
 They can be started or stopped using the `start()` or `stop()` method on the `ClusterConnectionControl` interface.
 Cluster connections parameters can be retrieved using the `ClusterConnectionControl` attributes (see xref:clusters.adoc#clusters[Clusters])
 
-== Management Via JMX
+== Management Configuration
 
-The broker can be managed using http://www.oracle.com/technetwork/java/javase/tech/javamanagement-140525.html[JMX].
+By default, JMX MBeans are enabled for broker management.
+It can be disabled by setting `jmx-management-enabled` to `false` in `broker.xml`:
+
+[,xml]
+----
+<jmx-management-enabled>false</jmx-management-enabled>
+----
+
+=== MBean Naming
 
 The management API is exposed using MBeans.
-By  default, these MBeans are registered with the domain  `org.apache.activemq.artemis`.
+By default, these MBeans are registered with the domain `org.apache.activemq.artemis`.
 For example, the `ObjectName` to manage the anycast queue `exampleQueue` on the address `exampleAddress` is:
 
 ----
@@ -235,36 +240,24 @@ and the MBean is:
 org.apache.activemq.artemis.api.core.management.QueueControl
 ----
 
-The MBean's `ObjectName` is built using the helper class `org.apache.activemq.artemis.api.core.management.ObjectNameBuilder`.
-Example usage of the `ObjectNameBuilder` to obtain ``ActiveMQServerControl``'s name:
-
-[,java]
-----
-brokerName = "0.0.0.0";  // configured e.g. in broker.xml <broker-name> element
-objectNameBuilder = ObjectNameBuilder.create(ArtemisResolver.DEFAULT_DOMAIN, brokerName, true);
-serverObjectName = objectNameBuilder.getActiveMQServerObjectName()
-----
-
-Managing a broker using JMX is identical to the management of any Java Applications using JMX.
-It can be done by reflection or by creating proxies of the MBeans.
-
-=== Configuring JMX
-
-By default, JMX is enabled for broker management.
-It can be disabled by setting `jmx-management-enabled` to `false` in `broker.xml`:
+This domain can be changed using `jmx-domain` in `broker.xml`:
 
 [,xml]
 ----
-<jmx-management-enabled>false</jmx-management-enabled>
+<jmx-domain>com.abc.xyz</jmx-domain>
 ----
 
-==== Role Based Authorisation for JMX
+=== Configuring Role-Based Access-Control for Management
 
-Artemis uses the Java Virtual Machine's `Platform MBeanServer` by default. This is guarded using role based authorisation that leverages the broker's JAAS plugin support.
+Artemis uses the Java Virtual Machine's "Platform" MBeanServer by default.
+This is guarded using role based access-control (RBAC) that leverages the broker's JAAS plugin support.
 
-The RBAC used to restrict access to Mbeans and their operations can be configured in `one` of two ways. Via security-settings in broker.xml, described in xref:management.adoc#jmx-authorization-in-broker-xml[JMX authorization in broker.xml], or via the `authorization` element in the `management.xml` that is described below.
+The RBAC used to restrict access to MBeans and their operations can be configured in one of two ways:
 
-===== JMX authorisation in management.xml
+- <<configuring-rbac-in-broker-xml,`security-settings` in `broker.xml`>>
+- <<configuring-rbac-in-management-xml,`authorisation` in `management.xml`>>
+
+==== Configuring RBAC in management.xml
 
 There are 3 elements within the `authorisation` element, `allowlist`, `default-access` and `role-access`.
 Let's discuss each in turn.
@@ -375,14 +368,14 @@ The `*` access is the catch-all for everything other method that isn't specifica
 The `default-access` element is basically the catch-all for every method call that isn't handled via the `role-access` configuration.
 This has the same semantics as a `match` element.
 
+==== Configuring RBAC in broker.xml
 
-==== JMX authorization in broker.xml
-The existing xref:security.adoc#role-based-security-for-addresses[security-settings] in broker.xml can be used for JMX RBAC.
+The existing xref:security.adoc#role-based-security-for-addresses[security-settings] in `broker.xml` can be used for RBAC.
 
-Using the `view` and `edit` permissions on matches in security-settings provides an alternative to the authorization section in management.xml.
+Using the `view` and `edit` permissions on matches in `security-settings` provides an alternative to the `authorization` section in `management.xml`.
 Using a single security model based on addresses, with reloadable configuration, simplifies operation.
 
-An xref:management.adoc#artemis_rbac_mbean_server_guard[MBeanServer interceptor] that delegates to the broker security manager must be configured with a JVM system property that allows it to be added to all MBeanServers in the JVM.
+An <<artemis_rbac_mbean_server_guard,MBeanServer interceptor>> that delegates to the broker security manager must be configured with a JVM system property that allows it to be added to all MBeanServers in the JVM.
 
 This is configured via a system property as follows:
 
@@ -399,7 +392,6 @@ The MBeanServer guard maps JMX MBean ObjectNames to a hierarchical address of th
      mops<.jmx domain><.type><.component><.name>[.operation]
 
 NOTE: for the broker domain, the domain is omitted.
-
 
 For example, to give the `admin` role `view` and `edit` permissions on all MBeans, use the following security-setting:
 
@@ -419,7 +411,6 @@ To grant the `managerRole` role `view` permission to just the `activemq.manageme
    <permission type="view" roles="managerRole"/>
 </security-setting>
 ----
-
 
 To ensure no user has permission to xref:management.adoc#force_failover[force a failover] using the broker (server control) MBean, use the following that defines the empty roles set for a particular mutating operation on the `broker` component:
 [,xml]
@@ -449,116 +440,37 @@ Granting one does not satisfy a check for the other.
 Without the required permission the console cannot determine the user's rights, so it will present MBeans and operations as invokable even when the broker will ultimately reject them.
 Granting it does not expose anything additional since `canInvoke` only reports on the permissions the user already has.
 
-==== Local JMX Access with JConsole
+[#artemis_rbac_mbean_server_guard]
+==== ArtemisRbacMBeanServerBuilder and ArtemisRbacInvocationHandler
 
-Due to the authorisation which is enabled by default, the broker can _not_ be managed locally using JConsole when connecting as a _local  process_.
-This is because JConsole does not pass any authentication information when connecting this way, which means the user cannot, therefore, be authorised  for any management operations.
-To use JConsole, the user will either have to disable authorisation by completely removing the `authorisation` element from `management.xml` or by enabling remote access and providing the proper username and password credentials (discussed next).
+The `ArtemisRbacMBeanServerBuilder` class, when configured as value for the system property `javax.management.builder.initial` will cause the `ArtemisRbacInvocationHandler` to be installed on every JMX MBeanServer in the JVM.
+The `ArtemisRbacInvocationHandler` intercepts all operations on the MBeanServer and chooses to guard a subsection of those operations.
 
-==== Remote JMX Access
+For guarded operations the `view` or `edit` permissions are required to make an invocation.
+If the current authenticated subject does not have the required roles to grant those permissions, a security exception is thrown.
 
-By default, remote JMX access to Artemis is disabled for security reasons.
+For query operations on the MBeanServer, the results of the query are limited to entries that have the required `view` permission.
 
-Artemis has a JMX agent which allows access to JMX MBeans remotely.
-This is configured via the `connector` element in the `management.xml` configuration file.
-To enable this, you add the following XML:
+== Management via the Web Console
 
-[,xml]
-----
-<connector connector-port="1099"/>
-----
+The xref:management-console.adoc[web console] that ships with Artemis uses Jolokia under the covers which, in turn, uses JMX MBeans via HTTP.
+This will use the authentication configuration as described in <<configuring-role-based-access-control-for-management,Configuring Role Based Access Control for Management>>.
+This means that when MBeans are accessed via the console the credentials used to log into the console and the roles associated with them.
 
-This exposes the agent remotely on the port `1099`.
-If you were connecting via JConsole you would connect as a remote process using the service url:
+By default, access to the console is only allowed via users with the `amq` role.
+For Linux (and similar) systems this is configured in the `artemis.profile` via the `HAWTIO_ROLES` variable (e.g. `HAWTIO_ROLES='amq'`).
+For windows systems this is configured in `artemis.profile.cmd` via the `hawtio.roles` system property (e.g. `-Dhawtio.roles=amq`).
+You can configure multiple roles by using a comma-separated list, e.g. `amq,view,update`.
 
-----
-service:jmx:rmi:///jndi/rmi://localhost:1099/jmxrmi
-----
+If a user doesn't have the correct role to invoke a specific operation then this will display an authorisation exception in the console.
 
-You'd be able to supply an appropriate user name and password in this case as well.
-
-You can also configure the connector using the following:
-
-connector-host::
-The host to expose the agent on.
-
-connector-port::
-The port to expose the agent on.
-
-rmi-registry-port::
-The port that the RMI registry binds to.
-If not set, the port is always random.
-Set to avoid problems with remote JMX connections tunnelled through firewall.
-
-jmx-realm::
-The jmx realm to use for authentication, defaults to `activemq` to match the JAAS configuration.
-
-object-name::
-The object name to expose the remote connector on;
-default is `connector:name=rmi`.
-
-secured::
-Whether the connector is secured using SSL.
-
-key-store-path::
-The location of the keystore.
-
-key-store-password::
-The keystore password.
-This can be xref:masking-passwords.adoc#masking-passwords[masked].
-
-key-store-provider::
-The provider;
-`JKS` by default.
-
-trust-store-path::
-The location of the truststore.
-
-trust-store-password::
-The trustore password.
-This can be xref:masking-passwords.adoc#masking-passwords[masked].
-
-trust-store-provider::
-The provider;
-`JKS` by default.
-
-password-codec::
-The fully qualified class name of the password codec to use.
-See the xref:masking-passwords.adoc#masking-passwords[password masking] documentation for more details on how this works.
-
-[NOTE]
-====
-It is important to note that the rmi registry will pick an ip address to bind to, If you have a multi IP addresses/NICs  present on the system then you can choose the ip address to use by adding the following to artemis.profile `-Djava.rmi.server.hostname=localhost`
-====
-
-[NOTE]
-====
-Remote connections using the default JVM Agent not enabled by default as Artemis exposes the MBean Server via its own configuration.
-This is so Artemis can leverage the JAAS authentication layer via JMX.
-If you want to expose this then you will need to disable both the connector and the authorisation by removing them from the `management.xml` configuration.
-Please refer to https://docs.oracle.com/javase/8/docs/technotes/guides/management/agent.html[Java Management guide] to configure the server for remote management (system properties must be set in `artemis.profile`).
-====
-
-By default, the broker uses the JMX domain ``"``org.apache.activemq.artemis``"``.
-To manage several brokers from the _same_ MBeanServer, the JMX domain can be configured for each individual broker by setting `jmx-domain` in `broker.xml`:
-
-[,xml]
-----
-<!-- use a specific JMX domain for Apache Artemis MBeans -->
-<jmx-domain>my.org.apache.activemq</jmx-domain>
-----
-
-=== Example
-
-See the xref:examples.adoc#jmx-management[JMX Management Example] which shows how to use a remote connection to JMX and MBean proxies to manage a broker.
-
-=== Exposing JMX using Jolokia
+== Management via HTTP
 
 The default broker configuration ships with the https://jolokia.org[Jolokia] HTTP agent deployed as a web application.
 Jolokia is a remote JMX-over-HTTP bridge that exposes MBeans.
 For a full guide as to how to use it refer to https://jolokia.org/reference/html/manual/jolokia_protocol.html[Jolokia documentation].
 
-==== Reading an Attribute
+=== Reading an Attribute
 
 A simple example to check whether a broker is active would be to use a `curl` command like this:
 
@@ -609,7 +521,7 @@ true
 
 See more details on Jolokia's `read` functionality in the https://jolokia.org/reference/html/manual/jolokia_protocol.html#read[Jolokia documentation].
 
-==== Executing an Operation
+=== Executing an Operation
 
 Aside from reading an attribute the next most common task is executing an operation.
 For example, you can list the connections to the broker with `curl` and parse the output with `jq` like this:
@@ -918,28 +830,7 @@ This is how, for example, the web console displays paginated results.
 
 To disable pagination pass `-1` for either page number of page size (or both).
 
-=== JMX and the Web Console
-
-The web console that ships with Artemis uses Jolokia under the covers which in turn uses JMX.
-This will use the authentication configuration as described in the xref:management.adoc#role-based-authorisation-for-jmx[Role Based Authorisation for JMX section].
-This means that when MBeans are accessed via the console the credentials used to log into the console and the roles associated with them.
-By default, access to the console is only allow via users with the `amq` role.
-This is configured in the `artemis.profile` via the system property `-Dhawtio.role=amq`.
-You can configure multiple roles by changing this to `-Dhawtio.roles=amq,view,update`.
-
-If a user doesn't have the correct role to invoke a specific operation then this will display an authorisation exception in the console.
-
-
-[#artemis_rbac_mbean_server_guard]
-==== ArtemisRbacMBeanServerBuilder and ArtemisRbacInvocationHandler
-The ArtemisRbacMBeanServerBuilder class, when configured as value for the system property `javax.management.builder.initial` will cause the ArtemisRbacInvocationHandler to be installed on every JMX MBeanServer in the JVM.
-The ArtemisRbacInvocationHandler intercepts all operations on the MBeanServer and chooses to guard a subsection of those operations.
-
-For guarded operations the `view` or `edit` permissions are required to make an invocation. If the current authenticated subject does not have the required roles to grant those permissions, a security exception is thrown.
-
-For query operations on the MBeanServer, the results of the query are limited to entries that have the required `view` permission.
-
-== Using Management Message API
+== Management via Messages
 
 The management message API is accessed by sending Core Client messages to a special address, the _management address_.
 
@@ -982,13 +873,11 @@ Names of the resources are built using the helper class `org.apache.activemq.art
 
 [NOTE]
 ====
-
-
 The `ManagementHelper` class can be used only with Core JMS messages.
 When called with a message from a different JMS library, an exception will be thrown.
 ====
 
-=== Configuring Management
+=== Configuring Message Management
 
 The management address to send management messages is configured in `broker.xml`:
 
@@ -1011,6 +900,7 @@ This is also configured in broker.xml:
 ----
 
 === Fine grained RBAC on management messages
+
 There is optional RBAC on the content of management messages sent to the management address.
 RBAC is enabled through configuration by setting the attribute xref:configuration-index.adoc#management-message-rbac[management-message-rbac] to `true`.
 
@@ -1023,7 +913,6 @@ The security-settings match addresses used for RBAC follow the general hierarchi
   <management-rbac-prefix>.<resource type>.<resource name>.<operation>
 
 xref:configuration-index.adoc#view-permission-method-match-pattern[Immutable operations and attribute access] will require the `view` permission, all other operations will require the `edit` permission.
-
 
 In the following example the `dataImport` role can only access the id attribute of queues, which is the only management operation that is required by the xref:using-cli.adoc#command-line-interface[data import] command line tool.
 
@@ -1046,9 +935,107 @@ If you want the `admin` role to have full access, use a wildcard after the manag
 </security-setting>
 ----
 
-=== Management Example
+=== Management Message Example
 
 See the xref:examples.adoc#management[Management Example] which shows how to use JMS messages to manage the broker.
+
+== Management via JMX
+
+=== Local JMX Access with JConsole
+
+Due to the authorisation which is enabled by default, the broker can _not_ be managed locally using JConsole when connecting as a _local process_.
+This is because JConsole does not pass any authentication information when connecting this way, which means the user cannot, therefore, be authorised  for any management operations.
+To use JConsole, the user will either have to disable authorisation by completely removing the `authorisation` element from `management.xml` or by enabling remote access and providing the proper username and password credentials (discussed next).
+
+=== Remote JMX Access
+
+[WARNING]
+====
+Whether local or remote, direct JMX/RMI connections to the broker (e.g. via JConsole, etc.) are strongly discouraged for security reasons.
+Such connections are xref:threat-model.adoc#management-interfaces-not-covered[out of scope] for the project's threat model.
+Use only for development purposes.
+Never deploy such a configuration to production.
+====
+
+Artemis allows access to JMX MBeans remotely.
+This is configured via the `connector` element in the `management.xml` configuration file.
+To enable this, you add the following XML:
+
+[,xml]
+----
+<connector connector-port="1099"/>
+----
+
+This exposes the agent remotely on the port `1099`.
+If you were connecting via JConsole you would connect as a remote process using the service url:
+
+----
+service:jmx:rmi:///jndi/rmi://localhost:1099/jmxrmi
+----
+
+You'd be able to supply an appropriate user name and password in this case as well.
+
+You can also configure the connector using the following:
+
+connector-host::
+The host to expose the agent on.
+
+connector-port::
+The port to expose the agent on.
+
+rmi-registry-port::
+The port that the RMI registry binds to.
+If not set, the port is always random.
+Set to avoid problems with remote JMX connections tunnelled through firewall.
+
+jmx-realm::
+The jmx realm to use for authentication, defaults to `activemq` to match the JAAS configuration.
+
+object-name::
+The object name to expose the remote connector on;
+default is `connector:name=rmi`.
+
+secured::
+Whether the connector is secured using SSL.
+
+key-store-path::
+The location of the keystore.
+
+key-store-password::
+The keystore password.
+This can be xref:masking-passwords.adoc#masking-passwords[masked].
+
+key-store-provider::
+The provider;
+`JKS` by default.
+
+trust-store-path::
+The location of the truststore.
+
+trust-store-password::
+The trustore password.
+This can be xref:masking-passwords.adoc#masking-passwords[masked].
+
+trust-store-provider::
+The provider;
+`JKS` by default.
+
+password-codec::
+The fully qualified class name of the password codec to use.
+See the xref:masking-passwords.adoc#masking-passwords[password masking] documentation for more details on how this works.
+
+[NOTE]
+====
+It is important to note that the rmi registry will pick an ip address to bind to, If you have a multi IP addresses/NICs  present on the system then you can choose the ip address to use by adding the following to artemis.profile `-Djava.rmi.server.hostname=localhost`
+====
+
+[NOTE]
+====
+Remote connections using the default JVM Agent not enabled by default as Artemis exposes the MBean Server via its own configuration.
+This is so Artemis can leverage the JAAS authentication layer via JMX.
+If you want to expose this then you will need to disable both the connector and the authorisation by removing them from the `management.xml` configuration.
+Please refer to https://docs.oracle.com/javase/8/docs/technotes/guides/management/agent.html[Java Management guide] to configure the server for remote management (system properties must be set in `artemis.profile`).
+====
 
 == Management Notifications
 

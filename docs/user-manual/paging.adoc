@@ -71,8 +71,8 @@ Configuration is done at the address settings in `broker.xml`.
 </address-settings>
 ----
 
-NOTE: The xref:management.adoc#configuring-management[management-address] settings cannot be changed or overridden ie management messages aren't allowed to page/block/fail and are considered an internal broker management mechanism.
-The memory occupation of the xref:management.adoc#configuring-management[management-address] is not considered while evaluating if <<global-max-size,global-max-size>> is hit and can't cause other non-management addresses to trigger a configured `address-full-policy`.
+NOTE: The xref:management.adoc#configuring-message-management[management-address] settings cannot be changed or overridden ie management messages aren't allowed to page/block/fail and are considered an internal broker management mechanism.
+The memory occupation of the xref:management.adoc#configuring-message-management[management-address] is not considered while evaluating if <<global-max-size,global-max-size>> is hit and can't cause other non-management addresses to trigger a configured `address-full-policy`.
 
 This is the list of available parameters on the address settings.
 

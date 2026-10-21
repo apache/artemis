@@ -545,7 +545,7 @@ This compression can be used transparently for AMQP, STOMP, or MQTT when communi
 * The `consumer` xref:using-cli.adoc[CLI command] now supports consuming messages "forever" by specifying `-1` for `--receive-timeout`.
 * The xref:security.adoc#caching-security-operations[authentication & authorization caches] now have detailed debug logging.
 * There's been a handful of updates to broker management:
-** The documentation has been improved with more examples for xref:management.adoc#exposing-jmx-using-jolokia[Jolokia] and a new sub-section on xref:management.adoc#management-method-option-syntax[management method option syntax].
+** The documentation has been improved with more examples for xref:management.adoc#management-via-http[Jolokia] and a new sub-section on xref:management.adoc#management-method-option-syntax[management method option syntax].
 ** It's now possible to pass empty "options" to the xref:management.adoc#management-method-option-syntax[management methods] that accept them.
 ** The management methods which return paged results can now return all the results together by specifying `-1` for either the page or the pageSize.
 ** The xref:management.adoc#management-method-option-syntax[management method option syntax] now supports the `NOT_EQUALS` operator for greater flexibility with filtering results of management operations.
@@ -1526,7 +1526,7 @@ https://issues.apache.org/jira/secure/ReleaseNote.jspa?projectId=12315920&versio
 
 === Highlights
 
-* xref:management.adoc#role-based-authorisation-for-jmx[JMX configuration via XML] rather than having to use system properties via command line or start script.
+* xref:management.adoc#configuring-rbac-in-management-xml[JMX configuration via XML] rather than having to use system properties via command line or start script.
 * Configuration of xref:protocols-interoperability.adoc#stomp-over-websockets[max frame payload length for STOMP web-socket].
 * Ability to configure HA using JDBC persistence.
 * Implement xref:management.adoc#management[role-based access control for management objects].

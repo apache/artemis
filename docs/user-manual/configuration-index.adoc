@@ -310,15 +310,15 @@ It works in conjunction with global-max-size, being watever value hits its maxim
 | The duplicate detection circular cache size.
 | 20000
 
-| xref:management.adoc#configuring-jmx[jmx-domain]
+| xref:management.adoc#management-configuration[jmx-domain]
 | the JMX domain used to registered MBeans in the MBeanServer.
 | `org.apache.activemq`
 
-| xref:management.adoc#configuring-jmx[jmx-use-broker-name]
+| xref:management.adoc#management-configuration[jmx-use-broker-name]
 | whether or not to use the broker name in the JMX properties.
 | `true`
 
-| xref:management.adoc#configuring-jmx[jmx-management-enabled]
+| xref:management.adoc#management-configuration[jmx-management-enabled]
 | true means that the management API is available via JMX.
 | `true`
 
@@ -423,7 +423,7 @@ The system will create as many files as needed however when reclaiming files it 
 | *deprecated* the name of the factory class to use for log delegation.
 | n/a
 
-| xref:management.adoc#configuring-management[management-address]
+| xref:management.adoc#configuring-message-management[management-address]
 | the name of the management address to send management messages to.
 | `activemq.management`
 
@@ -678,7 +678,7 @@ In most cases this should be set to '1'.
 | n/a
 
 | [[view-permission-method-match-pattern]] view-permission-method-match-pattern
-| parameter to configure the regular expression pattern to match xref:management.adoc#fine-grained-rbac-on-management-messages[management] or xref:management.adoc#jmx-authorization-in-broker-xml[JMX] operations that require the 'view' permission
+| parameter to configure the regular expression pattern to match xref:management.adoc#fine-grained-rbac-on-management-messages[management] or xref:management.adoc#configuring-rbac-in-broker-xml[JMX] operations that require the 'view' permission
 in your security-settings.
 | ``^(get\|is\|count\|list\|browse\|query\|canInvoke).*$``
 
@@ -687,7 +687,7 @@ in your security-settings.
 | false
 
 | [[management-rbac-prefix]] management-rbac-prefix
-| parameter to configure the prefix for security-settings match addresses to control RBAC on xref:management.adoc#jmx-authorization-in-broker-xml[JMX MBean operations] and optionally on xref:management.adoc#fine-grained-rbac-on-management-messages[management messages]
+| parameter to configure the prefix for security-settings match addresses to control RBAC on xref:management.adoc#configuring-rbac-in-broker-xml[JMX MBean operations] and optionally on xref:management.adoc#fine-grained-rbac-on-management-messages[management messages]
 | mops (shorthand for management operations)
 
 | xref:address-model.adoc#uuid-resources[uuid-namespace]
