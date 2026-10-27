@@ -16,11 +16,16 @@
  */
 package org.apache.activemq.artemis.tests.smoke.mqtt;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.activemq.artemis.tests.smoke.common.SmokeTestBase;
 import org.apache.activemq.artemis.util.ServerUtil;
@@ -42,6 +47,12 @@ public class MQTTLeakTest extends SmokeTestBase {
    public static final String SERVER_NAME_0 = "mqtt";
 
    private static Process server0;
+
+   /*
+    * Every message this test publishes is roughly 3.5MB (see MQTTRunner.buildContentArray()), which is well beyond the
+    * broker's default mqttMaxPacketSize, so raise the acceptor's limit to accommodate them.
+    */
+   private static final int MQTT_MAX_PACKET_SIZE = 8 * 1024 * 1024;
 
    /*
                  <execution>
@@ -75,6 +86,16 @@ public class MQTTLeakTest extends SmokeTestBase {
             //setConfiguration("./src/main/resources/servers/mqtt");
          cliCreateServer.createServer();
       }
+
+      setMqttMaxPacketSize(server0Location, MQTT_MAX_PACKET_SIZE);
+   }
+
+   /**
+    * Raises the {@code mqttMaxPacketSize} of the instance's MQTT acceptor via {@code etc/broker.properties}, which
+    * {@code artemis run} picks up automatically.
+    */
+   private static void setMqttMaxPacketSize(File serverLocation, int maxPacketSize) throws IOException {
+      Files.writeString(serverLocation.toPath().resolve("etc").resolve("broker.properties"), "acceptorConfigurations.mqtt.params.mqttMaxPacketSize=" + maxPacketSize + System.lineSeparator());
    }
 
 
@@ -132,7 +153,8 @@ public class MQTTLeakTest extends SmokeTestBase {
                System.out.println("Sent " + idx + " messages");
             }
             MqttMessage msg = new MqttMessage(content);
-            semaphore.acquire(2);
+            // fail instead of blocking forever if the broker stops delivering, e.g. because it rejected a message
+            assertTrue(semaphore.tryAcquire(2, 1, TimeUnit.MINUTES), "timed out waiting for message " + idx + " to be delivered to both subscribers");
             publisherClient.mqttClient.publish(topicPaho1, msg);
          }
       }

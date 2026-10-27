@@ -163,8 +163,8 @@ public class MQTTConnectionManager {
          connackProperties.add(new MqttProperties.IntegerProperty(SERVER_KEEP_ALIVE.value(), this.session.getProtocolManager().getServerKeepAlive()));
       }
 
-      if (this.session.getProtocolManager().getMaximumPacketSize() != -1) {
-         connackProperties.add(new MqttProperties.IntegerProperty(MAXIMUM_PACKET_SIZE.value(), this.session.getProtocolManager().getMaximumPacketSize()));
+      if (this.session.getProtocolManager().getMqttMaxPacketSize() != -1) {
+         connackProperties.add(new MqttProperties.IntegerProperty(MAXIMUM_PACKET_SIZE.value(), this.session.getProtocolManager().getMqttMaxPacketSize()));
       }
 
       return connackProperties;

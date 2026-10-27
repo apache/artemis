@@ -21,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.invoke.MethodHandles;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -52,7 +54,11 @@ public class MQTT5SoakTest extends SoakTestBase {
 
    public static final String SERVER_NAME_0 = "mqtt";
 
-
+   /*
+    * This test deliberately publishes the largest packet MQTT can express, which is far beyond the broker's default
+    * mqttMaxPacketSize, so raise the acceptor's limit to the maximum.
+    */
+   private static final int MQTT_MAX_PACKET_SIZE = MQTTUtil.MAX_PACKET_SIZE;
 
    @BeforeAll
    public static void createServers() throws Exception {
@@ -64,7 +70,17 @@ public class MQTT5SoakTest extends SoakTestBase {
          cliCreateServer.setRole("amq").setUser("artemis").setPassword("artemis").setAllowAnonymous(true).setNoWeb(false).setArtemisInstance(serverLocation);
          cliCreateServer.setArgs("--addresses", "MQTT_SOAK");
          cliCreateServer.createServer();
+
+         setMqttMaxPacketSize(serverLocation, MQTT_MAX_PACKET_SIZE);
       }
+   }
+
+   /**
+    * Raises the {@code mqttMaxPacketSize} of the instance's MQTT acceptor via {@code etc/broker.properties}, which
+    * {@code artemis run} picks up automatically.
+    */
+   private static void setMqttMaxPacketSize(File serverLocation, int maxPacketSize) throws IOException {
+      Files.writeString(serverLocation.toPath().resolve("etc").resolve("broker.properties"), "acceptorConfigurations.mqtt.params.mqttMaxPacketSize=" + maxPacketSize + System.lineSeparator());
    }
 
 

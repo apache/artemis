@@ -135,7 +135,7 @@ public class MQTTUtil {
 
    public static final int DEFAULT_RECEIVE_MAXIMUM = TWO_BYTE_INT_MAX;
 
-   public static final int DEFAULT_MAXIMUM_PACKET_SIZE = MAX_PACKET_SIZE;
+   public static final int DEFAULT_MAXIMUM_PACKET_SIZE = 1024 * 1024;
 
    public static final int DEFAULT_MAXIMUM_IN_FLIGHT_PUBLISH_MESSAGES = TWO_BYTE_INT_MAX;
 

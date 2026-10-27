@@ -35,6 +35,7 @@ import org.apache.activemq.artemis.api.core.management.CoreNotificationType;
 import org.apache.activemq.artemis.api.core.management.ManagementHelper;
 import org.apache.activemq.artemis.core.remoting.impl.netty.NettyServerConnection;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
+import org.apache.activemq.artemis.core.server.ActiveMQServerLogger;
 import org.apache.activemq.artemis.core.server.impl.CleaningActivateCallback;
 import org.apache.activemq.artemis.core.server.management.Notification;
 import org.apache.activemq.artemis.core.server.management.NotificationListener;
@@ -67,7 +68,7 @@ public class MQTTProtocolManager extends AbstractProtocolManager<MqttMessage, MQ
 
    private int serverKeepAlive = MQTTUtil.DEFAULT_SERVER_KEEP_ALIVE;
 
-   private int maximumPacketSize = MQTTUtil.DEFAULT_MAXIMUM_PACKET_SIZE;
+   private int mqttMaxPacketSize = MQTTUtil.DEFAULT_MAXIMUM_PACKET_SIZE;
 
    private boolean closeMqttConnectionOnPublishAuthorizationFailure = true;
 
@@ -167,13 +168,33 @@ public class MQTTProtocolManager extends AbstractProtocolManager<MqttMessage, MQ
       return messageFilterNoDollar;
    }
 
-   public int getMaximumPacketSize() {
-      return maximumPacketSize;
+   public int getMqttMaxPacketSize() {
+      return mqttMaxPacketSize;
    }
 
-   public MQTTProtocolManager setMaximumPacketSize(int maximumPacketSize) {
-      this.maximumPacketSize = maximumPacketSize;
+   public MQTTProtocolManager setMqttMaxPacketSize(int mqttMaxPacketSize) {
+      this.mqttMaxPacketSize = mqttMaxPacketSize;
       return this;
+   }
+
+   /**
+    * @deprecated Use {@link #getMqttMaxPacketSize()} instead.
+    */
+   @Deprecated(forRemoval = true)
+   public int getMaximumPacketSize() {
+      return getMqttMaxPacketSize();
+   }
+
+   /**
+    * Backs the deprecated {@code maximumPacketSize} acceptor URL parameter. The name was ambiguous on an acceptor
+    * which can carry several protocols, so it was replaced by {@code mqttMaxPacketSize}.
+    *
+    * @deprecated Use {@link #setMqttMaxPacketSize(int)} instead.
+    */
+   @Deprecated(forRemoval = true)
+   public MQTTProtocolManager setMaximumPacketSize(int maximumPacketSize) {
+      ActiveMQServerLogger.LOGGER.deprecatedConfigurationOption("maximumPacketSize", "mqttMaxPacketSize");
+      return setMqttMaxPacketSize(maximumPacketSize);
    }
 
    public int getServerKeepAlive() {
@@ -297,18 +318,7 @@ public class MQTTProtocolManager extends AbstractProtocolManager<MqttMessage, MQ
    @Override
    public void addChannelHandlers(ChannelPipeline pipeline) {
       pipeline.addLast(MqttEncoder.INSTANCE);
-      /*
-       * If we use the value from getMaximumPacketSize() here anytime a client sends a packet that's too large it
-       * will receive a DISCONNECT with a reason code of 0x81 instead of 0x95 like it should according to the spec.
-       * See https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901086:
-       *
-       *   If a Server receives a packet whose size exceeds this limit, this is a Protocol Error, the Server uses
-       *   DISCONNECT with Reason Code 0x95 (Packet too large)...
-       *
-       * Therefore we check manually in org.apache.activemq.artemis.core.protocol.mqtt.MQTTProtocolHandler.handlePublish
-       */
-      pipeline.addLast(new MqttDecoder(MQTTUtil.MAX_PACKET_SIZE));
-
+      pipeline.addLast(new MqttDecoder(mqttMaxPacketSize > 0 ? mqttMaxPacketSize : MQTTUtil.MAX_PACKET_SIZE));
       pipeline.addLast(new MQTTProtocolHandler(server, this));
    }
 

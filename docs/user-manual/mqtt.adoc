@@ -349,14 +349,31 @@ This is effectively the same as setting the value to `0`, but reduces the size o
 MQTT 5 introduced the https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901086[maximum packet size].
 This is the maximum packet size the server or client is willing to accept.
 
-This is controlled on the broker by setting the `maximumPacketSize` URL parameter on the MQTT `acceptor` in `broker.xml`.
+This is controlled on the broker by setting the `mqttMaxPacketSize` URL parameter on the MQTT `acceptor` in `broker.xml`.
 
-The default value is `268435455` (i.e. 256MB - the maximum value of the variable byte integer used by MQTT).
+NOTE: This parameter was previously named `maximumPacketSize`.
+That name is deprecated.
+The broker logs a message at startup when it is used.
+It will be removed in a future release, so switch to `mqttMaxPacketSize`.
+
+The default value is `1048576` (1MB).
+
+The largest possible value is `268435455` (256MB).
 
 A value of `0` is prohibited by the MQTT 5 specification.
 
-A value of `-1` will prevent the broker from informing the client of any maximum packet size which means no limit will be enforced on the size of incoming packets.
+A value of `-1` will prevent the broker from informing MQTT 5 clients of any maximum packet size which means the largest possible limit will be enforced on the size of incoming packets.
 This also reduces the size of the `CONNACK` packet by a few bytes.
+
+Raise this value if your clients publish messages larger than 1MB.
+
+IMPORTANT: Select the value for `mqttMaxPacketSize` carefully as this limit applies to packets sent *before* and after authentication.
+The larger the value the more of the broker's memory an unauthenticated client can consume.
+
+Although the maximum packet size was introduced by MQTT 5, the broker enforces it for *all* MQTT packets on *all* MQTT versions.
+The limit is applied while the packet is being decoded off the wire so that an oversized packet is rejected as soon as its header has been read.
+Only MQTT 5 clients are informed of the limit and told why a packet was rejected. An oversized `CONNECT` is answered with a `CONNACK` carrying reason code `0x95` (i.e. _Packet too large_) and any other oversized packet with a `DISCONNECT` carrying the same reason code.
+MQTT 3.x has no way to express either, so the broker simply closes the connection.
 
 == Server Keep Alive
 

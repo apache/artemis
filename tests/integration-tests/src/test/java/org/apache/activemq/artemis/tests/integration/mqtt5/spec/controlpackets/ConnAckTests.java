@@ -347,7 +347,7 @@ public class ConnAckTests extends MQTT5TestSupport {
    @Timeout(DEFAULT_TIMEOUT_SEC)
    public void testMaxPacketSize() throws Exception {
       final int SIZE = 256;
-      setAcceptorProperty("maximumPacketSize=" + SIZE);
+      setAcceptorProperty("mqttMaxPacketSize=" + SIZE);
       final String TOPIC = RandomUtil.randomUUIDString();
       final CountDownLatch latch = new CountDownLatch(1);
       byte[] bytes = "=".repeat(SIZE * 2).getBytes(StandardCharsets.UTF_8);
@@ -385,7 +385,7 @@ public class ConnAckTests extends MQTT5TestSupport {
    @Timeout(DEFAULT_TIMEOUT_SEC)
    public void testMaxPacketSizeNegativeOne() throws Exception {
       final int SIZE = -1;
-      setAcceptorProperty("maximumPacketSize=" + SIZE);
+      setAcceptorProperty("mqttMaxPacketSize=" + SIZE);
 
       MqttClient client = createPahoClient(RandomUtil.randomUUIDString());
       IMqttToken result = client.connectWithResult(null);
@@ -405,7 +405,7 @@ public class ConnAckTests extends MQTT5TestSupport {
    @Timeout(DEFAULT_TIMEOUT_SEC)
    public void testMaxPacketSizeZero() throws Exception {
       final int SIZE = 0;
-      setAcceptorProperty("maximumPacketSize=" + SIZE);
+      setAcceptorProperty("mqttMaxPacketSize=" + SIZE);
 
       MqttClient producer = createPahoClient(RandomUtil.randomUUIDString());
       try {

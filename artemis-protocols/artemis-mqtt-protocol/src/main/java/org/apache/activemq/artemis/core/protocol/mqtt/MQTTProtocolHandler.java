@@ -20,8 +20,10 @@ import java.util.UUID;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.handler.codec.TooLongFrameException;
 import io.netty.handler.codec.mqtt.MqttConnectMessage;
 import io.netty.handler.codec.mqtt.MqttConnectReturnCode;
+import io.netty.handler.codec.mqtt.MqttConnectVariableHeader;
 import io.netty.handler.codec.mqtt.MqttFixedHeader;
 import io.netty.handler.codec.mqtt.MqttMessage;
 import io.netty.handler.codec.mqtt.MqttMessageBuilders;
@@ -105,6 +107,11 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
    }
 
    @Override
+   public void handlerAdded(ChannelHandlerContext ctx) throws Exception {
+      this.ctx = ctx;
+   }
+
+   @Override
    public void channelRead(ChannelHandlerContext ctx, Object msg) {
       MqttMessage message = (MqttMessage) msg;
 
@@ -119,8 +126,11 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       // Disconnect if Netty codec failed to decode the stream.
       if (message.decoderResult().isFailure()) {
          logger.debug("Disconnecting client due to message decoding failure.", message.decoderResult().cause());
-         if (session.getVersion() == MQTTVersion.MQTT_5) {
-            sendDisconnect(MQTTReasonCodes.MALFORMED_PACKET);
+         boolean maxPacketSizeExceeded = message.decoderResult().cause() instanceof TooLongFrameException;
+         if (maxPacketSizeExceeded && getProtocolVersion(message) == MQTTVersion.MQTT_5) {
+            sendConnack(MQTTReasonCodes.PACKET_TOO_LARGE);
+         } else if (session.getVersion() == MQTTVersion.MQTT_5) {
+            sendDisconnect(maxPacketSizeExceeded ? MQTTReasonCodes.PACKET_TOO_LARGE : MQTTReasonCodes.MALFORMED_PACKET);
          }
          disconnect();
          return;
@@ -151,10 +161,6 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
       MQTTUtil.logMessage(session.getState(), message, true, session.getVersion());
 
-      if (this.ctx == null) {
-         this.ctx = ctx;
-      }
-
       // let Netty handle client pings (i.e. connection keep-alive)
       if (MqttMessageType.PINGREQ == message.fixedHeader().messageType()) {
          handlePingreq();
@@ -179,6 +185,16 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
    void resetContext(OperationContext oldContext) {
       server.getStorageManager().setContext(oldContext);
+   }
+
+   private MQTTVersion getProtocolVersion(MqttMessage message) {
+      if (message.fixedHeader() == null || message.fixedHeader().messageType() != MqttMessageType.CONNECT) {
+         return null;
+      }
+      if (message.variableHeader() instanceof MqttConnectVariableHeader connectVariableHeader) {
+         return MQTTVersion.getVersion(connectVariableHeader.version());
+      }
+      return null;
    }
 
    public void act(MqttMessage message) {
@@ -267,7 +283,7 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
    }
 
    void handleConnect(MqttConnectMessage connect) throws Exception {
-      session.setVersion(MQTTVersion.getVersion(connect.variableHeader().version()));
+      session.setVersion(getProtocolVersion(connect));
       if (!checkClientVersion()) {
          return;
       }
@@ -372,7 +388,7 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
    }
 
    void handlePublish(MqttPublishMessage message) throws Exception {
-      if (session.getVersion() == MQTTVersion.MQTT_5 && session.getProtocolManager().getMaximumPacketSize() != -1 && MQTTUtil.calculateMessageSize(message) > session.getProtocolManager().getMaximumPacketSize()) {
+      if (session.getVersion() == MQTTVersion.MQTT_5 && session.getProtocolManager().getMqttMaxPacketSize() != -1 && MQTTUtil.calculateMessageSize(message) > session.getProtocolManager().getMqttMaxPacketSize()) {
          sendDisconnect(MQTTReasonCodes.PACKET_TOO_LARGE);
          disconnect();
          return;

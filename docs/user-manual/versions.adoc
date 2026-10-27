@@ -48,6 +48,15 @@ If a rolling upgrade is not possible, you can force the broker to use the previo
 
 +
 Remove this override once all brokers in the cluster have been upgraded.
+* The MQTT `maximumPacketSize` acceptor URL parameter has been renamed to `mqttMaxPacketSize`.
+The old name is still accepted, but it is deprecated and the broker logs a message when it is used.
++
+This limit is now enforced **for all packets on all MQTT versions**, not just `PUBLISH` packets on MQTT 5.
+If you have lowered it and also have MQTT 3.x clients or clients whose `CONNECT` is unusually large (e.g. using a large will-message payload) then verify that your clients stay within the limit before upgrading.
+* The default xref:mqtt.adoc#maximum-packet-size[`mqttMaxPacketSize`] has been reduced from `268435455` (256MB) to `1048576` (1MB).
++
+Clients which send packets larger than 1MB will now be rejected, so set `mqttMaxPacketSize` explicitly if that applies to you.
+Bear in mind that MQTT 5 clients are told the limit in the `CONNACK` and will usually fail locally with a clear error, whereas MQTT 3.x clients are simply disconnected.
 
 == Version 2.57.0
 
