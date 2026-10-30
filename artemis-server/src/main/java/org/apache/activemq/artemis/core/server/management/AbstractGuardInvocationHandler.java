@@ -18,6 +18,7 @@ package org.apache.activemq.artemis.core.server.management;
 
 import javax.management.Attribute;
 import javax.management.AttributeList;
+import javax.management.InstanceNotFoundException;
 import javax.management.MBeanAttributeInfo;
 import javax.management.MBeanInfo;
 import javax.management.MBeanServer;
@@ -47,9 +48,19 @@ public abstract class AbstractGuardInvocationHandler implements GuardInvocationH
          case "getAttributes" -> handleGetAttributes(delegate, objectName, (String[]) args[1]);
          case "setAttribute" -> handleSetAttribute(delegate, objectName, (Attribute) args[1]);
          case "setAttributes" -> handleSetAttributes(delegate, objectName, (AttributeList) args[1]);
-         case "invoke" -> handleInvoke(objectName, (String) args[1]);
+         case "invoke" -> {
+            checkMLet(delegate, (String) args[1], objectName);
+            handleInvoke(objectName, (String) args[1]);
+         }
          case "queryMBeans", "queryNames" -> handleQuery(methodName);
          default -> { }
+      }
+   }
+
+   private static void checkMLet(MBeanServer delegate, String opName, ObjectName objectName) throws InstanceNotFoundException {
+      final String mletInterfaceName = "javax.management.loading.MLetMBean";
+      if (delegate != null && delegate.isInstanceOf(objectName, mletInterfaceName)) {
+         throw new SecurityException("Access to any instance of " + mletInterfaceName + " is forbidden");
       }
    }
 

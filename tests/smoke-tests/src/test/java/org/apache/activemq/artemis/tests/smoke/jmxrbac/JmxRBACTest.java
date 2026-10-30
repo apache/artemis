@@ -16,18 +16,17 @@
  */
 package org.apache.activemq.artemis.tests.smoke.jmxrbac;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.fail;
-
 import javax.management.MBeanServerConnection;
 import javax.management.MBeanServerInvocationHandler;
+import javax.management.ObjectInstance;
 import javax.management.ObjectName;
 import javax.management.remote.JMXConnector;
 import javax.management.remote.JMXConnectorFactory;
 import javax.management.remote.JMXServiceURL;
-
 import java.io.File;
+import java.net.URL;
 import java.util.Collections;
+import java.util.Map;
 
 import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
 import org.apache.activemq.artemis.api.core.Message;
@@ -36,12 +35,17 @@ import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.api.core.management.ActiveMQServerControl;
 import org.apache.activemq.artemis.api.core.management.AddressControl;
 import org.apache.activemq.artemis.api.core.management.ObjectNameBuilder;
+import org.apache.activemq.artemis.cli.commands.helper.HelperCreate;
 import org.apache.activemq.artemis.tests.smoke.common.SmokeTestBase;
 import org.apache.activemq.artemis.util.ServerUtil;
-import org.apache.activemq.artemis.cli.commands.helper.HelperCreate;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnJre;
+import org.junit.jupiter.api.condition.JRE;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 
 public class JmxRBACTest extends SmokeTestBase {
    // This test will use a smoke created by the pom on this project (smoke-tsts)
@@ -219,6 +223,76 @@ public class JmxRBACTest extends SmokeTestBase {
          } catch (Exception e) {
             assertEquals(SecurityException.class, e.getClass());
          }
+      } finally {
+         jmxConnector.close();
+      }
+   }
+
+   @Test
+   @EnabledOnJre({JRE.JAVA_17, JRE.JAVA_18, JRE.JAVA_19, JRE.JAVA_20, JRE.JAVA_21, JRE.JAVA_22})
+   public void testMLet() throws Exception {
+      JMXServiceURL url = new JMXServiceURL("service:jmx:rmi:///jndi/rmi://" + JMX_SERVER_HOSTNAME + ":" + JMX_SERVER_PORT + "/jmxrmi");
+      JMXConnector jmxConnector = JMXConnectorFactory.connect(url, Map.of(JMXConnector.CREDENTIALS, new String[] {SERVER_ADMIN, SERVER_ADMIN}));
+      try {
+         // This only works if the broker's JVM <= 22 since MLet was removed after this
+         ObjectInstance o = jmxConnector.getMBeanServerConnection().createMBean("javax.management.loading.MLet", new ObjectName("hawtio:type=MLet"));
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "addURL",
+                                                           new Object[] {new URL("http://foo.com")},
+                                                           new String[] {"java.net.URL"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "addURL",
+                                                           new Object[] {"http://foo.com"},
+                                                           new String[] {"java.lang.String"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "getMBeansFromURL",
+                                                           new Object[] {new URL("http://foo.com")},
+                                                           new String[] {"java.net.URL"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "getMBeansFromURL",
+                                                           new Object[] {"http://foo.com"},
+                                                           new String[] {"java.lang.String"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "getURLs",
+                                                           new Object[] {},
+                                                           new String[] {});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), "findClass",
+                                                           new Object[] {"foo"},
+                                                           new String[] {"java.lang.String"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
+         try {
+            jmxConnector.getMBeanServerConnection().invoke(o.getObjectName(), " findLibrary",
+                                                           new Object[] {"foo"},
+                                                           new String[] {"java.lang.String"});
+            fail("should have thrown a SecurityException here");
+         } catch (SecurityException expected) {
+         }
+
       } finally {
          jmxConnector.close();
       }
