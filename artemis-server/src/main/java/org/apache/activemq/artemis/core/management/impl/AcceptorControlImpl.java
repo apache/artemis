@@ -18,7 +18,6 @@ package org.apache.activemq.artemis.core.management.impl;
 
 import javax.management.MBeanAttributeInfo;
 import javax.management.MBeanOperationInfo;
-import java.util.HashMap;
 import java.util.Map;
 
 import org.apache.activemq.artemis.api.core.TransportConfiguration;
@@ -78,13 +77,7 @@ public class AcceptorControlImpl extends AbstractControl implements AcceptorCont
       }
       clearIO();
       try {
-         Map<String, Object> clone = new HashMap(configuration.getCombinedParams());
-         for (Map.Entry<String, Object> entry : clone.entrySet()) {
-            if (entry.getKey().toLowerCase().contains("password")) {
-               entry.setValue("****");
-            }
-         }
-         return clone;
+         return TransportConfiguration.redact(configuration.getCombinedParams());
       } finally {
          blockOnIO();
       }

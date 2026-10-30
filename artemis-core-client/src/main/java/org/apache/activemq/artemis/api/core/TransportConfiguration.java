@@ -68,7 +68,26 @@ public class TransportConfiguration implements Serializable {
    private static final byte TYPE_STRING = 3;
 
    public JsonObject toJson() {
-      return JsonLoader.createObjectBuilder().add("name", name).add("factoryClassName", factoryClassName).add("params", JsonUtil.toJsonObject(params)).add("extraProps", JsonUtil.toJsonObject(extraProps)).build();
+      return JsonLoader.createObjectBuilder()
+         .add("name", name)
+         .add("factoryClassName", factoryClassName)
+         .add("params", JsonUtil.toJsonObject(redact(params)))
+         .add("extraProps", JsonUtil.toJsonObject(redact(extraProps)))
+         .build();
+   }
+
+   /**
+    * {@return a <b>copy</b> of the input {@code Map<String, Object>} where the value of every key containing "password"
+    * is replaced with "****"}
+    */
+   public static final Map<String, Object> redact(Map<String, Object> map) {
+      Map<String, Object> clone = new HashMap(map);
+      for (Map.Entry<String, Object> entry : clone.entrySet()) {
+         if (entry.getKey().toLowerCase().contains("password")) {
+            entry.setValue("****");
+         }
+      }
+      return clone;
    }
 
    /**

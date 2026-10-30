@@ -2852,7 +2852,7 @@ public class ActiveMQServerControlImpl extends AbstractControl implements Active
 
             tc[0] = config.getName();
             tc[1] = config.getFactoryClassName();
-            tc[2] = config.getParams();
+            tc[2] = TransportConfiguration.redact(config.getParams());
 
             ret[i++] = tc;
          }

@@ -102,6 +102,7 @@ import org.apache.activemq.artemis.core.persistence.OperationContext;
 import org.apache.activemq.artemis.core.persistence.config.PersistedDivertConfiguration;
 import org.apache.activemq.artemis.core.remoting.impl.invm.InVMAcceptorFactory;
 import org.apache.activemq.artemis.core.remoting.impl.invm.TransportConstants;
+import org.apache.activemq.artemis.core.remoting.impl.netty.NettyConnectorFactory;
 import org.apache.activemq.artemis.core.security.CheckType;
 import org.apache.activemq.artemis.core.security.Role;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
@@ -158,6 +159,7 @@ import org.slf4j.LoggerFactory;
 import static org.apache.activemq.artemis.core.management.impl.ActiveMQServerControlImpl.TMP_DIR_SYSTEM_PROPERTY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -429,28 +431,51 @@ public class ActiveMQServerControlTest extends ManagementTestBase {
    @TestTemplate
    public void testGetConnectors() throws Exception {
       ActiveMQServerControl serverControl = createManagementControl();
+      String property1 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.KEYSTORE_PASSWORD_PROP_NAME;
+      String property2 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.TRUSTSTORE_PASSWORD_PROP_NAME;
+      server.getConfiguration().addConnectorConfiguration(getTestMethodName(), "tcp://abc?" + property1 + "=123;" + property2 + "=456");
 
       Object[] connectorData = serverControl.getConnectors();
       assertNotNull(connectorData);
-      assertEquals(1, connectorData.length);
+      assertEquals(2, connectorData.length);
 
-      Object[] config = (Object[]) connectorData[0];
-
-      assertEquals(connectorConfig.getName(), config[0]);
+      boolean redacted = false;
+      for (int i = 0; i < connectorData.length; i++) {
+         Object[] config = (Object[]) connectorData[i];
+         assertTrue(config[0].equals(connectorConfig.getName()) || config[0].equals(getTestMethodName()));
+         Map<String, Object> map = assertInstanceOf(Map.class, config[2]);
+         if (config[0].equals(getTestMethodName())) {
+            assertEquals("****", map.get(property1));
+            assertEquals("****", map.get(property2));
+            redacted = true;
+         }
+      }
+      assertTrue(redacted);
    }
 
    @TestTemplate
    public void testGetAcceptors() throws Exception {
       ActiveMQServerControl serverControl = createManagementControl();
+      String property1 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.KEYSTORE_PASSWORD_PROP_NAME;
+      String property2 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.TRUSTSTORE_PASSWORD_PROP_NAME;
+      server.getConfiguration().addAcceptorConfiguration(getTestMethodName(), "tcp://abc?" + property1 + "=123;" + property2 + "=456");
 
       Object[] acceptors = serverControl.getAcceptors();
       assertNotNull(acceptors);
-      assertEquals(2, acceptors.length);
+      assertEquals(3, acceptors.length);
 
+      boolean redacted = false;
       for (int i = 0; i < acceptors.length; i++) {
          Object[] acceptor = (Object[]) acceptors[i];
          String name = (String) acceptor[0];
-         assertTrue(name.equals("netty") || name.equals("invm"));
+         assertTrue(name.equals("netty") || name.equals("invm") || name.equals(getTestMethodName()));
+         Map<String, Object> map = assertInstanceOf(Map.class, acceptor[2]);
+         if (name.equals(getTestMethodName())) {
+            assertEquals("****", map.get(property1));
+            assertEquals("****", map.get(property2));
+            redacted = true;
+         }
+         assertTrue(redacted);
       }
    }
 
@@ -462,29 +487,56 @@ public class ActiveMQServerControlTest extends ManagementTestBase {
    @TestTemplate
    public void testGetConnectorsAsJSON() throws Exception {
       ActiveMQServerControl serverControl = createManagementControl();
+      String property1 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.KEYSTORE_PASSWORD_PROP_NAME;
+      String property2 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.TRUSTSTORE_PASSWORD_PROP_NAME;
+      server.getConfiguration().addConnectorConfiguration(getTestMethodName(), "tcp://abc?" + property1 + "=123;" + property2 + "=456");
 
       String jsonString = serverControl.getConnectorsAsJSON();
       assertNotNull(jsonString);
       JsonArray array = JsonUtil.readJsonArray(jsonString);
-      assertEquals(1, array.size());
-      JsonObject data = array.getJsonObject(0);
-      assertEquals(connectorConfig.getName(), data.getString("name"));
-      assertEquals(connectorConfig.getFactoryClassName(), data.getString("factoryClassName"));
-      assertEquals(connectorConfig.getParams().size(), data.getJsonObject("params").size());
+      assertEquals(2, array.size());
+      boolean redacted = false;
+      for (int i = 0; i < array.size(); i++) {
+         String name = ((JsonObject)array.get(i)).getString("name");
+         assertTrue(name.equals(connectorConfig.getName()) || name.equals(getTestMethodName()));
+         JsonObject o = assertInstanceOf(JsonObject.class, array.get(i));
+         if (name.equals(getTestMethodName())) {
+            assertEquals(4, o.getJsonObject("params").size());
+            assertEquals("****", o.getJsonObject("params").getString(property1));
+            assertEquals("****", o.getJsonObject("params").getString(property2));
+            assertEquals(NettyConnectorFactory.class.getName(), o.getString("factoryClassName"));
+            redacted = true;
+         } else {
+            assertEquals(connectorConfig.getParams().size(), o.getJsonObject("params").size());
+            assertEquals(connectorConfig.getFactoryClassName(), o.getString("factoryClassName"));
+         }
+      }
+      assertTrue(redacted);
    }
 
    @TestTemplate
    public void testGetAcceptorsAsJSON() throws Exception {
       ActiveMQServerControl serverControl = createManagementControl();
+      String property1 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.KEYSTORE_PASSWORD_PROP_NAME;
+      String property2 = org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants.TRUSTSTORE_PASSWORD_PROP_NAME;
+      server.getConfiguration().addAcceptorConfiguration(getTestMethodName(), "tcp://abc?" + property1 + "=123;" + property2 + "=456");
 
       String jsonString = serverControl.getAcceptorsAsJSON();
       assertNotNull(jsonString);
       JsonArray array = JsonUtil.readJsonArray(jsonString);
-      assertEquals(2, array.size());
+      assertEquals(3, array.size());
+      boolean redacted = false;
       for (int i = 0; i < array.size(); i++) {
          String name = ((JsonObject)array.get(i)).getString("name");
-         assertTrue(name.equals("netty") || name.equals("invm"));
+         assertTrue(name.equals("netty") || name.equals("invm") || name.equals(getTestMethodName()));
+         JsonObject o = assertInstanceOf(JsonObject.class, array.get(i));
+         if (name.equals(getTestMethodName())) {
+            assertEquals("****", o.getJsonObject("params").getString(property1));
+            assertEquals("****", o.getJsonObject("params").getString(property2));
+            redacted = true;
+         }
       }
+      assertTrue(redacted);
    }
 
    @TestTemplate
