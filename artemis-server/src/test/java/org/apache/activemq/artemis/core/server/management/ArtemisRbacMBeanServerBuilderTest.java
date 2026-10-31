@@ -37,7 +37,6 @@ import java.lang.management.RuntimeMXBean;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.lang.reflect.UndeclaredThrowableException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
@@ -218,6 +217,8 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
       assertEquals(CheckType.VIEW, handler.permissionFrom("getClass"));
       assertEquals(CheckType.VIEW, handler.permissionFrom("listDeliveringMessages"));
       assertEquals(CheckType.VIEW, handler.permissionFrom("isEmpty"));
+      // the console's client-side RBAC check is read-only
+      assertEquals(CheckType.VIEW, handler.permissionFrom("canInvoke"));
       assertEquals(CheckType.EDIT, handler.permissionFrom("quote"));
 
       assertEquals(CheckType.VIEW, handler.permissionFrom("getA"));
@@ -255,19 +256,6 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
          ObjectName runtimeName = new ObjectName("java.lang", "type", "Runtime");
          RuntimeMXBean runtime = JMX.newMBeanProxy(
             proxy, runtimeName, RuntimeMXBean.class, false);
-         runtime.getVmVersion();
-      });
-   }
-
-   @Test
-   public void testUnCheckedDomain() throws Exception {
-      assertThrows(UndeclaredThrowableException.class, () -> {
-
-         MBeanServer proxy = underTest.newMBeanServer("d", mbeanServer, mBeanServerDelegate);
-
-         ObjectName unchecked = new ObjectName("hawtio", "type", "Runtime");
-         RuntimeMXBean runtime = JMX.newMBeanProxy(
-            proxy, unchecked, RuntimeMXBean.class, false);
          runtime.getVmVersion();
       });
    }
@@ -656,6 +644,8 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
 
       server.getConfiguration().putSecurityRoles("mops.mbeanserver.#", condoleRole);
       server.getConfiguration().putSecurityRoles("mops.address.activemq.notifications", viewerRole);
+      // the ArtemisJMXSecurity MBean is only visible in query results with an explicit grant
+      server.getConfiguration().putSecurityRoles("mops.hawtio.security.ArtemisJMXSecurity", condoleRole);
 
       server.start();
 
@@ -703,6 +693,10 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
       roles.add(new Role("viewers", false, false, false, false, false, false, false, false, false, false, true, false));
       server.getConfiguration().putSecurityRoles("mops.java.#", roles);
 
+      // invoking canInvoke on the ArtemisJMXSecurity MBean needs an explicit grant; canInvoke matches the default
+      // view-permission pattern so view is sufficient
+      server.getConfiguration().putSecurityRoles("mops.hawtio.security.ArtemisJMXSecurity.#", roles);
+
       server.start();
 
 
@@ -722,30 +716,36 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
          try {
             return securityControl.canInvoke(runtimeName.toString());
          } catch (Exception e1) {
-            return e1.getCause();
+            // the guard throws a SecurityException with no cause, so fall back to the exception itself in order to
+            // keep the reason for the failure visible
+            return e1.getCause() == null ? e1 : e1.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result, "in the absence of an operation to check, view is sufficient");
 
       result = SecurityManagerShim.callAs(viewSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(runtimeName.toString(), "getVmName");
          } catch (Exception e1) {
-            return e1.getCause();
+            // the guard throws a SecurityException with no cause, so fall back to the exception itself in order to
+            // keep the reason for the failure visible
+            return e1.getCause() == null ? e1 : e1.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result);
 
       result = SecurityManagerShim.callAs(viewSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(runtimeName.toString(), "getVmName", new String[]{"args", "are", "ignored"});
          } catch (Exception e1) {
-            return e1.getCause();
+            // the guard throws a SecurityException with no cause, so fall back to the exception itself in order to
+            // keep the reason for the failure visible
+            return e1.getCause() == null ? e1 : e1.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result);
 
 
@@ -756,16 +756,80 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
          try {
             return securityControl.canInvoke(bulkQuery);
          } catch (Exception e1) {
-            return e1.getCause();
+            // the guard throws a SecurityException with no cause, so fall back to the exception itself in order to
+            // keep the reason for the failure visible
+            return e1.getCause() == null ? e1 : e1.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(TabularData.class, result, "unexpected canInvoke result: " + result);
       assertEquals(2, ((TabularData)result).size());
 
       CompositeData cd = ((TabularData)result).get(new Object[]{runtimeName.toString(), "getVmName()"});
       assertEquals(runtimeName.toString(), cd.get("ObjectName"));
       assertEquals("getVmName()", cd.get("Method"));
       assertEquals(true, cd.get("CanInvoke"));
+   }
+
+   /**
+    * The permission required to invoke {@code canInvoke} on the {@code ArtemisJMXSecurity} MBean is determined solely
+    * by {@code view-permission-method-match-pattern}. Exactly one permission applies, never either/or, since
+    * {@code view} and {@code edit} are independent of each other.
+    */
+   @Test
+   public void testCanInvokePermissionFollowsViewPattern() throws Exception {
+      // the default pattern includes canInvoke, so view is required and edit alone is not enough
+      assertCanInvokePermission(null, true, true);
+      assertCanInvokePermission(null, false, false);
+
+      // a custom pattern without canInvoke falls back to edit, and view alone is then not enough
+      assertCanInvokePermission("^(get|is|count|list|browse|query).*$", false, true);
+      assertCanInvokePermission("^(get|is|count|list|browse|query).*$", true, false);
+   }
+
+   private void assertCanInvokePermission(String viewPermissionMethodMatchPattern, boolean grantView, boolean expectAllowed) throws Exception {
+      MBeanServer proxy = underTest.newMBeanServer("d", mbeanServer, mBeanServerDelegate);
+
+      final ActiveMQServer server = createServer(false);
+      server.setMBeanServer(proxy);
+      server.getConfiguration().setJMXManagementEnabled(true).setSecurityEnabled(true);
+      if (viewPermissionMethodMatchPattern != null) {
+         server.getConfiguration().setViewPermissionMethodMatchPattern(viewPermissionMethodMatchPattern);
+      }
+
+      // the role grants view or edit, but never both
+      Set<Role> consoleRoles = new HashSet<>();
+      consoleRoles.add(new Role("consoleUsers", false, false, false, false, false, false, false, false, false, false, grantView, !grantView));
+      server.getConfiguration().putSecurityRoles("mops.hawtio.security.ArtemisJMXSecurity.#", consoleRoles);
+
+      server.start();
+
+      final HawtioSecurityControl securityControl = JMX.newMBeanProxy(
+         proxy, ObjectNameBuilder.DEFAULT.getSecurityObjectName(), HawtioSecurityControl.class, false);
+
+      ObjectName serverObjectName = ObjectNameBuilder.DEFAULT.getActiveMQServerObjectName();
+
+      Subject subject = new Subject();
+      subject.getPrincipals().add(new UserPrincipal("u"));
+      subject.getPrincipals().add(new RolePrincipal("consoleUsers"));
+
+      Object result = SecurityManagerShim.callAs(subject, (Callable<Object>) () -> {
+         try {
+            return securityControl.canInvoke(serverObjectName.toString(), "deleteAddress");
+         } catch (Exception e) {
+            return e.getCause() == null ? e : e.getCause();
+         }
+      });
+
+      String granted = grantView ? "view" : "edit";
+      String pattern = viewPermissionMethodMatchPattern == null ? "the default pattern" : viewPermissionMethodMatchPattern;
+      if (expectAllowed) {
+         assertInstanceOf(Boolean.class, result, "canInvoke should be permitted with " + granted + " using " + pattern + " but got: " + result);
+      } else {
+         SecurityException e = assertInstanceOf(SecurityException.class, result, "canInvoke should be denied with only " + granted + " using " + pattern);
+         assertTrue(e.getMessage().contains("mops.hawtio.security.ArtemisJMXSecurity.canInvoke"), "Unexpected denial: " + e.getMessage());
+      }
+
+      server.stop();
    }
 
    @Test
@@ -784,6 +848,12 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
       // This simulates the typical permission setup where operations are configured without parameter signatures
       server.getConfiguration().putSecurityRoles("mops.broker.deleteAddress", editRoles);
 
+      // invoking canInvoke on the ArtemisJMXSecurity MBean needs an explicit grant; canInvoke matches the default
+      // view-permission pattern so view is required, which the edit-only role above doesn't provide
+      Set<Role> viewRoles = new HashSet<>();
+      viewRoles.add(new Role("viewers", false, false, false, false, false, false, false, false, false, false, true, false));
+      server.getConfiguration().putSecurityRoles("mops.hawtio.security.ArtemisJMXSecurity.#", viewRoles);
+
       server.start();
 
       final HawtioSecurityControl securityControl = JMX.newMBeanProxy(
@@ -797,38 +867,39 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
       Subject editSubject = new Subject();
       editSubject.getPrincipals().add(new UserPrincipal("e"));
       editSubject.getPrincipals().add(new RolePrincipal("editors"));
+      editSubject.getPrincipals().add(new RolePrincipal("viewers"));
 
       // Test with operation name including parameter list as sent by console
       Object result = SecurityManagerShim.callAs(editSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(serverObjectName.toString(), "deleteAddress(java.lang.String)");
-         } catch (Exception e1) {
-            return e1.getCause();
+         } catch (Exception e) {
+            return e.getCause() == null ? e : e.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result, "Should be able to invoke deleteAddress(java.lang.String) - parameter list should be stripped to match permission");
 
       // Test with empty parameter list
       result = SecurityManagerShim.callAs(editSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(serverObjectName.toString(), "deleteAddress()");
-         } catch (Exception e1) {
-            return e1.getCause();
+         } catch (Exception e) {
+            return e.getCause() == null ? e : e.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result, "Should be able to invoke deleteAddress() - parameter list should be stripped");
 
       // Test without parameter list (should also work)
       result = SecurityManagerShim.callAs(editSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(serverObjectName.toString(), "deleteAddress");
-         } catch (Exception e1) {
-            return e1.getCause();
+         } catch (Exception e) {
+            return e.getCause() == null ? e : e.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(Boolean.class, result, "unexpected canInvoke result: " + result);
       assertTrue((Boolean) result, "Should be able to invoke deleteAddress without parameters");
 
       // Test bulk query with parameter lists
@@ -838,11 +909,11 @@ public class ArtemisRbacMBeanServerBuilderTest extends ServerTestBase {
       result = SecurityManagerShim.callAs(editSubject, (Callable<Object>) () -> {
          try {
             return securityControl.canInvoke(bulkQuery);
-         } catch (Exception e1) {
-            return e1.getCause();
+         } catch (Exception e) {
+            return e.getCause() == null ? e : e.getCause();
          }
       });
-      assertNotNull(result);
+      assertInstanceOf(TabularData.class, result, "unexpected canInvoke result: " + result);
       assertEquals(2, ((TabularData)result).size());
 
       CompositeData cd = ((TabularData)result).get(new Object[]{serverObjectName.toString(), "deleteAddress(java.lang.String)"});

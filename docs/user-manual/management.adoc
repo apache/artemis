@@ -429,6 +429,25 @@ To ensure no user has permission to xref:management.adoc#force_failover[force a 
 </security-setting>
 ----
 
+===== Web Console Access
+
+The xref:management-console.adoc#management-console[web console] determines which MBeans and operations to display for the current user by invoking `canInvoke` on the `ArtemisJMXSecurity` MBean.
+This MBean is guarded like any other, so console users need the `view` permission on it:
+
+[,xml]
+----
+<security-setting match="mops.hawtio.security.ArtemisJMXSecurity.#">
+   <permission type="view" roles="amq"/>
+</security-setting>
+----
+
+The `view` permission is the one required here because `canInvoke` matches the default xref:configuration-index.adoc#view-permission-method-match-pattern[`view-permission-method-match-pattern`].
+If you remove `canInvoke` from that pattern then `edit` is required instead.
+Only one of the two is ever required for a given operation because `view` and `edit` are independent of each other.
+Granting one does not satisfy a check for the other.
+
+Without the required permission the console cannot determine the user's rights, so it will present MBeans and operations as invokable even when the broker will ultimately reject them.
+Granting it does not expose anything additional since `canInvoke` only reports on the permissions the user already has.
 
 ==== Local JMX Access with JConsole
 

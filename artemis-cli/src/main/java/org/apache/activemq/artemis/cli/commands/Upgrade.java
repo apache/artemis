@@ -29,7 +29,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -54,6 +56,36 @@ public class Upgrade extends InstallAbstract {
    private static final String JDK_PREFIX_LINUX = "JAVA_ARGS=";
 
    public static final String OLD_LOGGING_PROPERTIES = "logging.properties";
+
+   // the <commands> block restricting the Jolokia commands available to the web console. Instances created before this
+   // block was added to etc/jolokia-access.xml allow every Jolokia command, so the upgrade has to insert it.
+   private static final String JOLOKIA_ACCESS_COMMANDS = """
+           <commands>
+               <command>read</command>
+               <command>write</command>
+               <command>exec</command>
+               <command>list</command>
+               <command>version</command>
+               <command>search</command>
+           </commands>""".indent(4).stripTrailing();
+
+   // the allowlist entry in etc/management.xml which exempts every MBean in the hawtio domain from the role checks
+   private static final String MANAGEMENT_HAWTIO_ALLOWLIST_ENTRY = """
+           <entry domain="hawtio"/>""";
+
+   private static final String MANAGEMENT_ROLE_ACCESS = "<role-access>";
+
+   private static final String MANAGEMENT_ROLE_ACCESS_CLOSED = "</role-access>";
+
+   private static final String MANAGEMENT_HAWTIO_MATCH = """
+           <match domain="hawtio""";
+
+   // the role-access entry in etc/management.xml granting the console the canInvoke operations it uses to determine
+   // which operations to display. It replaces the blanket allowlist entry above.
+   private static final String MANAGEMENT_HAWTIO_MATCH_BLOCK = """
+           <match domain="hawtio" key="name=ArtemisJMXSecurity">
+              <access method="canInvoke*" roles="${role}"/>
+           </match>""".indent(9).stripTrailing();
 
    /**
     * Checks that the directory provided either exists and is writable or doesn't exist but can be created.
@@ -246,6 +278,10 @@ public class Upgrade extends InstallAbstract {
       //we remove the unwanted wars after updating them above just in case we are upgrading from an older version where the format was different
       removeWars(context, bootstrapXml);
 
+      upgradeJolokiaAccess(context, etcFolder, tmp, etcBkp);
+
+      upgradeManagement(context, etcFolder, tmp, etcBkp);
+
       upgradeLogging(context, etcFolder, etcBkp);
 
       context.out.println();
@@ -407,6 +443,144 @@ public class Upgrade extends InstallAbstract {
             }
          }
       }
+   }
+
+   /**
+    * Adds the {@literal <commands>} block to {@code etc/jolokia-access.xml} when it is absent. The rest of the file is
+    * left untouched since it holds values chosen when the instance was created (e.g. the CORS origin) which must not be
+    * overwritten by an upgrade.
+    */
+   private void upgradeJolokiaAccess(ActionContext context, File etcFolder, File tmp, File bkpFolder) throws Exception {
+      final File jolokiaAccess = new File(etcFolder, Create.ETC_JOLOKIA_ACCESS_XML);
+
+      if (!jolokiaAccess.exists()) {
+         context.out.println(jolokiaAccess + " does not exist. Jolokia commands will not be restricted. Compare your configuration against a newly created instance.");
+         return;
+      }
+
+      if (getLine(jolokiaAccess, "<commands>") != null) {
+         // already restricting the available commands, nothing to do
+         return;
+      }
+
+      final File jolokiaAccessTmp = new File(tmp, Create.ETC_JOLOKIA_ACCESS_XML);
+      final File jolokiaAccessBkp = new File(bkpFolder, Create.ETC_JOLOKIA_ACCESS_XML);
+
+      Files.copy(jolokiaAccess.toPath(), jolokiaAccessTmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      replaceLines(context, jolokiaAccessTmp, jolokiaAccess, jolokiaAccessBkp,
+         "^(\\s*)<restrict>\\s*$", "$1<restrict>" + System.lineSeparator() + System.lineSeparator()
+                      + JOLOKIA_ACCESS_COMMANDS);
+   }
+
+   /**
+    * Replaces the blanket {@code hawtio} allowlist entry in {@code etc/management.xml} with a {@code role-access} entry
+    * for just the {@code canInvoke} operations of the {@code ArtemisJMXSecurity} MBean.
+    * <p>
+    * Nothing is changed for an instance using the {@code ArtemisRbacMBeanServerBuilder} since such an instance has no
+    * {@code authorisation} section at all.
+    */
+   protected void upgradeManagement(ActionContext context, File etcFolder, File tmp, File bkpFolder) throws Exception {
+      final File management = new File(etcFolder, Create.ETC_MANAGEMENT_XML);
+
+      if (!management.exists()) {
+         context.out.println(management + " does not exist. Skipping management.xml updates.");
+         return;
+      }
+
+      boolean allowListEntry = false;
+      boolean roleAccess = false;
+      boolean sawRoleAccess = false;
+      boolean hawtioMatch = false;
+      final Set<String> roles = new LinkedHashSet<>();
+      boolean inComment = false;
+
+      try (Stream<String> lines = Files.lines(management.toPath())) {
+         Iterator<String> iterator = lines.iterator();
+         while (iterator.hasNext()) {
+            final String line = iterator.next().trim();
+
+            // the roles are only read from lines which are not commented out
+            final boolean commented = inComment || line.startsWith("<!--");
+            if (line.contains("<!--") && !line.contains("-->")) {
+               inComment = true;
+            } else if (line.contains("-->")) {
+               inComment = false;
+            }
+            if (commented) {
+               continue;
+            }
+
+            if (line.equals(MANAGEMENT_HAWTIO_ALLOWLIST_ENTRY)) {
+               allowListEntry = true;
+            } else if (line.equals(MANAGEMENT_ROLE_ACCESS)) {
+               roleAccess = true;
+               sawRoleAccess = true;
+            } else if (line.equals(MANAGEMENT_ROLE_ACCESS_CLOSED)) {
+               roleAccess = false;
+            } else if (line.startsWith(MANAGEMENT_HAWTIO_MATCH)) {
+               hawtioMatch = true;
+            }
+
+            if (roleAccess) {
+               final String rolesOnLine = rolesFrom(line);
+               if (rolesOnLine != null) {
+                  for (String role : rolesOnLine.split(",")) {
+                     roles.add(role.trim());
+                  }
+               }
+            }
+         }
+      }
+
+      // the roles are reused from the existing entries, i.e. the union of every role seen on any access entry in any
+      // role-access block, so that the console keeps working for all the same users as before.
+      final boolean addMatch = sawRoleAccess && !hawtioMatch && !roles.isEmpty();
+      final boolean removeEntry = allowListEntry;
+
+      if (!addMatch && !removeEntry) {
+         // already upgraded, or there is nothing here to upgrade
+         return;
+      }
+
+      if (removeEntry && !addMatch) {
+         context.out.println("Could not determine the roles to use for the ArtemisJMXSecurity MBean in " + management + ". Add the role-access entry manually, otherwise the web console will not be able to determine the permissions of its users.");
+      }
+
+      final String matchBlock = addMatch ? MANAGEMENT_HAWTIO_MATCH_BLOCK.replace("${role}", String.join(",", roles)) : null;
+
+      final File managementTmp = new File(tmp, Create.ETC_MANAGEMENT_XML);
+      final File managementBkp = new File(bkpFolder, Create.ETC_MANAGEMENT_XML);
+
+      Files.copy(management.toPath(), managementTmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      doUpgrade(context, managementTmp, management, managementBkp,
+                null,
+                newLine -> {
+                   final String trimmed = newLine.trim();
+                   if (removeEntry && trimmed.equals(MANAGEMENT_HAWTIO_ALLOWLIST_ENTRY)) {
+                      return null;
+                   }
+                   if (addMatch && trimmed.equals(MANAGEMENT_ROLE_ACCESS)) {
+                      return newLine + System.lineSeparator() + matchBlock;
+                   }
+                   return newLine;
+                });
+   }
+
+   /**
+    * {@return the value of the {@code roles} attribute on the given line, or {@code null} if there isn't one}
+    */
+   private String rolesFrom(String line) {
+      final String attribute = "roles=\"";
+
+      final int start = line.indexOf(attribute);
+      if (start < 0) {
+         return null;
+      }
+
+      final int valueStart = start + attribute.length();
+      final int valueEnd = line.indexOf('"', valueStart);
+
+      return valueEnd > valueStart ? line.substring(valueStart, valueEnd) : null;
    }
 
    private void upgradeLogging(ActionContext context, File etcFolder, File bkpFolder) throws Exception {

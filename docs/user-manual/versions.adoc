@@ -57,6 +57,70 @@ If you have lowered it and also have MQTT 3.x clients or clients whose `CONNECT`
 +
 Clients which send packets larger than 1MB will now be rejected, so set `mqttMaxPacketSize` explicitly if that applies to you.
 Bear in mind that MQTT 5 clients are told the limit in the `CONNACK` and will usually fail locally with a clear error, whereas MQTT 3.x clients are simply disconnected.
+* The default configurations related to xref:management.adoc#configuring-role-based-access-control-for-management[role-based access-control for management] have been updated.
+Your current configuration will determine what needs to change.
++
+If you're using xref:management.adoc#configuring-rbac-in-management-xml[`etc/management.xml` to configure RBAC for management]:
+
+** Neither `etc/management.xml` nor `etc/jolokia-access.xml` are touched by the xref:upgrading.adoc#general-upgrade-procedure[general upgrade procedure], so an existing instance keeps its previous, more permissive configuration until it is updated.
++
+In order to apply these changes to an existing instance you can use the xref:upgrading.adoc#upgrading-tool[`upgrade` command] which will *automatically perform* all the changes or you can make the following changes manually:
++
+. In `etc/management.xml` remove the `allowlist` entry for the `hawtio` domain:
++
+[,xml]
+----
+<entry domain="hawtio"/>
+----
+. In `etc/management.xml` add a `role-access` entry for the `canInvoke` operations the console uses to determine which operations to display, using the same roles as your other entries:
++
+[,xml]
+----
+<role-access>
+   <match domain="hawtio" key="name=ArtemisJMXSecurity">
+      <access method="canInvoke*" roles="yourRole"/>
+   </match>
+   ...
+</role-access>
+----
++
+Both of the above steps are required.
+Removing the `allowlist` entry without adding the `role-access` entry leaves the console unable to determine the permissions of its users, so it will present MBeans and operations as invokable even when the broker will ultimately reject them.
+. In `etc/jolokia-access.xml` restrict the available Jolokia commands to those the console actually uses by adding the following as the first element of `restrict`:
++
+[,xml]
+----
+<commands>
+    <command>read</command>
+    <command>write</command>
+    <command>exec</command>
+    <command>list</command>
+    <command>version</command>
+    <command>search</command>
+</commands>
+----
++
+Without this element *all* Jolokia commands are available, including those the console does not use (e.g. `notification`).
+
++
+If you are using xref:management.adoc#configuring-rbac-in-broker-xml[`broker.xml` to configure RBAC for management]:
+
+** MBeans in the `hawtio` domain are no longer exempt from the checks performed by the xref:management.adoc#artemis_rbac_mbean_server_guard[`ArtemisRbacInvocationHandler`].
+The web console determines which MBeans and operations to display by invoking `canInvoke` on the `ArtemisJMXSecurity` MBean in that domain, so a permission for it now has to be configured.
++
+Which permission is required is determined by the value of xref:configuration-index.adoc#view-permission-method-match-pattern[`view-permission-method-match-pattern`].
+The default value now includes `canInvoke` which requires the `view` permission:
++
+[,xml]
+----
+<security-setting match="mops.hawtio.security.ArtemisJMXSecurity.#">
+   <permission type="view" roles="yourRole"/>
+</security-setting>
+----
++
+If you have configured a custom `view-permission-method-match-pattern` then either add `canInvoke` to it or grant `edit` instead.
++
+See xref:management.adoc#web-console-access[Web Console Access] for more details.
 
 == Version 2.57.0
 

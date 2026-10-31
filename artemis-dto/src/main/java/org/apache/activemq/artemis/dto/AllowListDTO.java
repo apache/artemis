@@ -21,6 +21,7 @@ import javax.xml.bind.annotation.XmlAccessType;
 import javax.xml.bind.annotation.XmlAccessorType;
 import javax.xml.bind.annotation.XmlElementRef;
 import javax.xml.bind.annotation.XmlRootElement;
+import java.util.Collections;
 import java.util.List;
 
 @XmlRootElement(name = "allowlist")
@@ -31,6 +32,9 @@ public class AllowListDTO {
    List<EntryDTO> entry;
 
    public List<EntryDTO> getEntries() {
+      if (entry == null) {
+         return Collections.emptyList();
+      }
       return entry;
    }
 }

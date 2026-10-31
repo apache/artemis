@@ -680,7 +680,7 @@ In most cases this should be set to '1'.
 | [[view-permission-method-match-pattern]] view-permission-method-match-pattern
 | parameter to configure the regular expression pattern to match xref:management.adoc#fine-grained-rbac-on-management-messages[management] or xref:management.adoc#jmx-authorization-in-broker-xml[JMX] operations that require the 'view' permission
 in your security-settings.
-| ``^(get\|is\|count\|list\|browse\|query).*$``
+| ``^(get\|is\|count\|list\|browse\|query\|canInvoke).*$``
 
 | [[management-message-rbac]] management-message-rbac
 | parameter to enable security-settings RBAC on xref:management.adoc#fine-grained-rbac-on-management-messages[management messages] sent to the management address.

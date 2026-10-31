@@ -36,8 +36,10 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.activemq.artemis.cli.commands.ActionContext;
@@ -75,7 +77,7 @@ public class CompareUpgradeTest {
       String referenceEtc = basedir + "/target/reference-for-backup-check/servers/windowsUpgradeETC";
 
       verifyBackupFiles(windows + "/old-config-bkp.0/bin", referenceBin, Create.ARTEMIS_CMD, Create.ARTEMIS_SERVICE_EXE, Create.ARTEMIS_SERVICE_EXE_CONFIG, Create.ARTEMIS_SERVICE_XML);
-      verifyBackupFiles(windows + "/old-config-bkp.0/etc", referenceEtc, Create.ETC_ARTEMIS_PROFILE_CMD, Create.ETC_BOOTSTRAP_XML, Upgrade.OLD_LOGGING_PROPERTIES);
+      verifyBackupFiles(windows + "/old-config-bkp.0/etc", referenceEtc, Create.ETC_ARTEMIS_PROFILE_CMD, Create.ETC_BOOTSTRAP_XML, Create.ETC_JOLOKIA_ACCESS_XML, Create.ETC_MANAGEMENT_XML, Upgrade.OLD_LOGGING_PROPERTIES);
    }
 
    @Test
@@ -95,7 +97,44 @@ public class CompareUpgradeTest {
       String referenceEtc = basedir + "/target/reference-for-backup-check/servers/linuxUpgradeETC";
 
       verifyBackupFiles(linux + "/old-config-bkp.0/bin", referenceBin, Create.ARTEMIS, Create.ARTEMIS_SERVICE);
-      verifyBackupFiles(linux + "/old-config-bkp.0/etc", referenceEtc, Create.ETC_ARTEMIS_PROFILE, Create.ETC_BOOTSTRAP_XML, Upgrade.OLD_LOGGING_PROPERTIES);
+      verifyBackupFiles(linux + "/old-config-bkp.0/etc", referenceEtc, Create.ETC_ARTEMIS_PROFILE, Create.ETC_BOOTSTRAP_XML, Create.ETC_JOLOKIA_ACCESS_XML, Create.ETC_MANAGEMENT_XML, Upgrade.OLD_LOGGING_PROPERTIES);
+   }
+
+   @Test
+   public void testCompareWindowsManagement() throws Exception {
+      verifyManagementXml(basedir + "/target/classes/servers/windowsUpgradeETC/" + Create.ETC_MANAGEMENT_XML);
+   }
+
+   @Test
+   public void testCompareLinuxManagement() throws Exception {
+      verifyManagementXml(basedir + "/target/classes/servers/linuxUpgradeETC/" + Create.ETC_MANAGEMENT_XML);
+   }
+
+   /**
+    * The upgrade must drop the allowlist entry exempting the whole hawtio domain from the role checks and replace it
+    * with a role-access entry for just the canInvoke operations of the ArtemisJMXSecurity MBean, reusing the roles
+    * already configured in the file.
+    */
+   private void verifyManagementXml(String managementXml) throws Exception {
+      File file = new File(managementXml);
+      assertTrue(file.exists(), file.getAbsolutePath() + " does not exist");
+
+      List<String> lines;
+      try (Stream<String> stream = Files.lines(file.toPath())) {
+         lines = stream.map(String::trim).collect(Collectors.toList());
+      }
+
+      assertFalse(lines.contains("<entry domain=\"hawtio\"/>"), "The hawtio allowlist entry must be removed by the upgrade from " + file);
+
+      int roleAccess = lines.indexOf("<role-access>");
+      assertTrue(roleAccess >= 0, "No role-access element found in " + file);
+
+      assertEquals("<match domain=\"hawtio\" key=\"name=ArtemisJMXSecurity\">", lines.get(roleAccess + 1), "Unexpected line after role-access in " + file);
+      assertEquals("<access method=\"canInvoke*\" roles=\"amq\"/>", lines.get(roleAccess + 2), "The roles of the existing entries must be reused in " + file);
+      assertEquals("</match>", lines.get(roleAccess + 3), "Unexpected line in " + file);
+
+      // the upgrade must be idempotent, so running it again must not add the entry a second time
+      assertEquals(1, lines.stream().filter(line -> line.startsWith("<match domain=\"hawtio\"")).count(), "The hawtio role-access entry must appear exactly once in " + file);
    }
 
    private void verifyBackupFiles(String backupFolder, String referenceFolder, String... files) throws Exception {

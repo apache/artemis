@@ -361,24 +361,24 @@ public class ArtemisMBeanServerGuardTest extends ServerTestBase {
    }
 
    @Test
-   public void testDefaultAccessControlListAllowsViewRoleForGettersButNotSetters() throws Exception {
+   public void testDefaultAccessControlListDisallowsViewRoleForGettersAndSetters() throws Exception {
       ArtemisMBeanServerGuard guard = new ArtemisMBeanServerGuard();
       ObjectName objectName = new ObjectName("some.other.domain:type=Thing");
 
       Subject viewSubject = new Subject();
       viewSubject.getPrincipals().add(new RolePrincipal("view"));
 
-      assertTrue(SecurityManagerShim.callAs(viewSubject, (Callable<Boolean>) () ->
+      assertFalse(SecurityManagerShim.callAs(viewSubject, (Callable<Boolean>) () ->
          guard.canInvoke(objectName.getCanonicalName(), "getSomething")));
       assertFalse(SecurityManagerShim.callAs(viewSubject, (Callable<Boolean>) () ->
          guard.canInvoke(objectName.getCanonicalName(), "setSomething")));
    }
 
    @Test
-   public void testDefaultAccessControlListBypassesHawtioDomain() throws Exception {
+   public void testDefaultAccessControlListDoesNotBypassHawtioDomain() throws Exception {
       ArtemisMBeanServerGuard guard = new ArtemisMBeanServerGuard();
       ObjectName hawtioName = new ObjectName("hawtio:type=Something");
-      assertTrue(guard.canInvoke(hawtioName.getCanonicalName(), "anyMethod"));
+      assertFalse(guard.canInvoke(hawtioName.getCanonicalName(), "anyMethod"));
    }
 
    private boolean canInvokeAs(Subject subject, JMXAccessControlList controlList, String operation) throws Throwable {

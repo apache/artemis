@@ -717,7 +717,7 @@ public final class ActiveMQDefaultConfiguration {
 
    public static final String DEFAULT_LITERAL_MATCH_MARKERS = null;
 
-   private static final String DEFAULT_VIEW_PERMISSION_METHOD_MATCH_PATTERN = "^(get|is|count|list|browse|query).*$";
+   private static final String DEFAULT_VIEW_PERMISSION_METHOD_MATCH_PATTERN = "^(get|is|count|list|browse|query|canInvoke).*$";
 
    private static final String DEFAULT_MANAGEMENT_RBAC_PREFIX = "mops";
 

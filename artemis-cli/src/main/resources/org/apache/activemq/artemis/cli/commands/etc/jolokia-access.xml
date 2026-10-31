@@ -22,6 +22,15 @@ under the License.
    see: https://jolokia.org/reference/html/security.html -->
 <restrict>
 
+    <commands>
+        <command>read</command>
+        <command>write</command>
+        <command>exec</command>
+        <command>list</command>
+        <command>version</command>
+        <command>search</command>
+    </commands>
+
     <cors>
         <!-- Allow cross-origin access from the origins that match the following pattern ... -->
         <allow-origin>*://${http.host}*</allow-origin>

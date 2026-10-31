@@ -24,7 +24,6 @@ import javax.management.ObjectName;
 import javax.security.auth.Subject;
 import java.lang.reflect.Method;
 import java.util.Collection;
-import java.util.List;
 import java.util.regex.Pattern;
 
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -38,8 +37,6 @@ import org.apache.activemq.artemis.spi.core.protocol.RemotingConnection;
 import org.apache.activemq.artemis.utils.sm.SecurityManagerShim;
 
 public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler implements MBeanServerWrapper {
-
-   private final List<String> uncheckedDomains = List.of("hawtio");
 
    private final MBeanServer wrapped;
    private volatile ActiveMQServer activeMQServer;
@@ -65,9 +62,7 @@ public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler
          if (activeMQServer != null) {
             // happily initialised, do our check
             try {
-               if (!isUncheckedDomain(args)) {
-                  securityCheck(wrapped, method, args);
-               }
+               securityCheck(wrapped, method, args);
             } catch (Exception e) {
                throw new SecurityException(e.getMessage());
             }
@@ -77,9 +72,7 @@ public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler
                // restrict result in favour of an exception
                return null;
             }
-            if (!isUncheckedDomain(args)) {
-               throw new IllegalStateException("initialisation pending");
-            }
+            throw new IllegalStateException("initialisation pending");
          }
       } else {
          initializeFromFirstServerMBeanRegistration(method, args);
@@ -95,18 +88,6 @@ public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler
       return result;
    }
 
-   private boolean isUncheckedDomain(Object[] args) {
-      final ObjectName objectName = objectNameFrom(args);
-      return isUncheckedDomain(objectName);
-   }
-
-   private boolean isUncheckedDomain(ObjectName objectName) {
-      if (objectName != null) {
-         return uncheckedDomains.contains(objectName.getDomain());
-      }
-      return false;
-   }
-
    private ObjectName objectNameFrom(Object[] args) {
       return (args != null && args.length > 0 && args[0] instanceof ObjectName on) ? on : null;
    }
@@ -116,24 +97,22 @@ public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler
       boolean okInvoke = false;
       try {
          final ObjectName objectName = ObjectName.getInstance(name);
-         if (!isUncheckedDomain(objectName)) {
-            if (operationName != null) {
-               // Strip the parameter list from operationName.
-               int paramListIndex = operationName.indexOf('(');
-               if (paramListIndex > 0) {
-                  operationName = operationName.substring(0, paramListIndex);
-               }
-
-               final SimpleString rbacAddress = addressFrom(objectName, operationName);
-               securityStoreCheck(rbacAddress, permissionFrom(operationName));
-            } else {
-               // When operationName is null, canInvoke checks if the user has any access to the MBean.
-               // We use VIEW permission rather than EDIT because hawtio-react's hasInvokeRights method
-               // checks both canInvoke(mbean, null) AND canInvoke(mbean, method). This allows users with
-               // VIEW permission to see MBeans and then determine which specific operations they can invoke.
-               final SimpleString rbacAddress = addressFrom(objectName, null);
-               securityStoreCheck(rbacAddress, CheckType.VIEW);
+         if (operationName != null) {
+            // Strip the parameter list from operationName.
+            int paramListIndex = operationName.indexOf('(');
+            if (paramListIndex > 0) {
+               operationName = operationName.substring(0, paramListIndex);
             }
+
+            final SimpleString rbacAddress = addressFrom(objectName, operationName);
+            securityStoreCheck(rbacAddress, permissionFrom(operationName));
+         } else {
+            // When operationName is null, canInvoke checks if the user has any access to the MBean.
+            // We use VIEW permission rather than EDIT because hawtio-react's hasInvokeRights method
+            // checks both canInvoke(mbean, null) AND canInvoke(mbean, method). This allows users with
+            // VIEW permission to see MBeans and then determine which specific operations they can invoke.
+            final SimpleString rbacAddress = addressFrom(objectName, null);
+            securityStoreCheck(rbacAddress, CheckType.VIEW);
          }
          okInvoke = true;
       } catch (Throwable expectedOnCheckFailOrInvalidObjectName) {
@@ -254,9 +233,6 @@ public class ArtemisRbacInvocationHandler extends AbstractGuardInvocationHandler
 
    private boolean viewPermissionCheckFails(Object candidate) {
       ObjectName objectName = candidate instanceof ObjectInstance oi ? oi.getObjectName() : (ObjectName) candidate;
-      if (isUncheckedDomain(objectName)) {
-         return false;
-      }
       final SimpleString rbacAddress = addressFrom(objectName);
       return !hasPermission(rbacAddress, CheckType.VIEW);
    }

@@ -347,22 +347,6 @@ public class JMXAccessControlList {
    }
 
    public static JMXAccessControlList createDefaultList() {
-      JMXAccessControlList accessControlList = new JMXAccessControlList();
-
-      accessControlList.addToAllowList("hawtio", "type=*");
-
-      accessControlList.addToRoleAccess("org.apache.activemq.artemis", null, "list*", "view", "update", "amq");
-      accessControlList.addToRoleAccess("org.apache.activemq.artemis", null, "get*", "view", "update", "amq");
-      accessControlList.addToRoleAccess("org.apache.activemq.artemis", null, "is*", "view", "update", "amq");
-      accessControlList.addToRoleAccess("org.apache.activemq.artemis", null, "set*", "update", "amq");
-      accessControlList.addToRoleAccess("org.apache.activemq.artemis", null, WILDCARD, "amq");
-
-      accessControlList.addToDefaultAccess("list*", "view", "update", "amq");
-      accessControlList.addToDefaultAccess("get*", "view", "update", "amq");
-      accessControlList.addToDefaultAccess("is*", "view", "update", "amq");
-      accessControlList.addToDefaultAccess("set*", "update", "amq");
-      accessControlList.addToDefaultAccess(WILDCARD, "amq");
-
-      return accessControlList;
+      return new JMXAccessControlList();
    }
 }
