@@ -94,6 +94,11 @@ public final class XPathExpression implements BooleanExpression {
 
    protected static Map<String, Boolean> getFeatures() throws ParserConfigurationException {
       Map<String, Boolean> features = new HashMap<>();
+      features.put("http://xml.org/sax/features/external-general-entities", false);
+      features.put("http://xml.org/sax/features/external-parameter-entities", false);
+      features.put("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+      features.put("http://apache.org/xml/features/disallow-doctype-decl", true);
+      // get features from system properties (if any), they can override the defaults
       Properties properties = System.getProperties();
       for (Map.Entry<Object, Object> prop : properties.entrySet()) {
          String key = (String) prop.getKey();

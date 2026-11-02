@@ -20,7 +20,10 @@ import org.apache.activemq.artemis.selector.filter.BooleanExpression;
 import org.apache.activemq.artemis.selector.filter.FilterException;
 import org.apache.activemq.artemis.selector.impl.SelectorParser;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertTimeout;
@@ -40,6 +43,26 @@ public class SelectorTest {
       assertSelector(message, "(falseProp OR falseProp OR falseProp OR falseProp OR falseProp OR falseProp OR falseProp)", false);
       assertSelector(message, "(trueProp AND trueProp AND trueProp AND trueProp AND trueProp AND trueProp AND falseProp)", false);
       assertSelector(message, "(trueProp AND trueProp AND trueProp AND trueProp AND trueProp AND trueProp AND trueProp)", true);
+   }
+
+   @Test
+   public void testXPathSelectorsRejectExternalEntities(@TempDir Path tempDir) throws Exception {
+      Path secret = Files.writeString(tempDir.resolve("secret.txt"), "secret");
+
+      MockMessage message = new MockMessage();
+      message.setJMSType("xml");
+      message.setText("<!DOCTYPE r [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]><r>&x;</r>");
+
+      assertSelector(message, "XPATH '//r=\"secret\"'", false);
+   }
+
+   @Test
+   public void testXPathSelectorsRejectInternalEntities() throws Exception {
+      MockMessage message = new MockMessage();
+      message.setJMSType("xml");
+      message.setText("<!DOCTYPE r [<!ENTITY x \"y\">]><r>&x;</r>");
+
+      assertSelector(message, "XPATH '//r=\"y\"'", false);
    }
 
    @Test
