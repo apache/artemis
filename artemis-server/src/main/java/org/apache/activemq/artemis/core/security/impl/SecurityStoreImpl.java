@@ -23,10 +23,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.stream.Collectors;
-import java.util.concurrent.ConcurrentHashMap;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -82,9 +83,13 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
 
    private final ActiveMQSecurityManager securityManager;
 
-   private final Cache<String, Set<SimpleString>> authorizationCache;
+   record AuthorizationCacheEntry(long epoch, Set<SimpleString> addresses) {}
+
+   private final Cache<String, AuthorizationCacheEntry> authorizationCache;
 
    private final Cache<String, Pair<Boolean, Subject>> authenticationCache;
+
+   private final AtomicLong authorizationCacheInvalidationEpoch = new AtomicLong();
 
    private boolean securityEnabled;
 
@@ -338,7 +343,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
 
          logger.trace("checking access permissions to {}", bareAddress);
 
-
+         final long invalidationEpochAtRead = authorizationCacheInvalidationEpoch.get();
          Set<Role> roles = securityRepository.getMatch(bareAddress.toString());
 
          // If a valid queue is passed in and there's an exact match for the FQQN then use the FQQN instead of the address
@@ -370,16 +375,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
 
          if (validated && user != null) {
             // if we get here we're granted, add to the cache
-            final Set<SimpleString> set;
-            String key = createAuthorizationCacheKey(user, checkType);
-            Set<SimpleString> act = getAuthorizationCacheEntry(key);
-            if (act != null) {
-               set = act;
-            } else {
-               set = ConcurrentHashMap.newKeySet();
-               putAuthorizationCacheEntry(set, key);
-            }
-            set.add(Objects.requireNonNullElse(fqqn, bareAddress));
+            addAuthorizationCacheEntry(invalidationEpochAtRead, Objects.requireNonNullElse(fqqn, bareAddress), createAuthorizationCacheKey(user, checkType));
          }
 
          return validated;
@@ -603,20 +599,48 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
       }
    }
 
-   private void putAuthorizationCacheEntry(Set<SimpleString> value, String key) {
-      if (authorizationCache != null) {
-         authorizationCache.put(key, value);
-         logger.trace("Put into authz cache; key: {}; value: {}", key, value);
+   void addAuthorizationCacheEntry(long epoch, SimpleString address, String key) {
+      if (authorizationCache == null) {
+         return;
       }
+      // compute value atomically so a concurrent writer for this key cannot be missed between a read and a write
+      authorizationCache.asMap().compute(key, (k, existing) -> {
+         if (existing == null || existing.epoch() < epoch) {
+            // no entry or old-epoch entry exists so create a new one
+            Set<SimpleString> addresses = ConcurrentHashMap.newKeySet();
+            addresses.add(address);
+            if (logger.isTraceEnabled()) {
+               logger.trace("{} authz cache entry; key: {}; address: {}; epoch: {}", existing == null ? "Adding new" : "Replacing stale", key, address, epoch);
+            }
+            return new AuthorizationCacheEntry(epoch, addresses);
+         } else if (existing.epoch() == epoch) {
+            // same-epoch entry exists so add to it
+            existing.addresses().add(address);
+            if (logger.isTraceEnabled()) {
+               logger.trace("Updating existing authz cache entry; key: {}; address: {}; epoch: {}", key, address, epoch);
+            }
+            return existing;
+         } else {
+            // a newer-epoch entry already exists so leave it alone
+            if (logger.isTraceEnabled()) {
+               logger.trace("Newer authz cache entry exists. Not putting into authz cache; key: {}; address: {}; epoch: {}", key, address, epoch);
+            }
+            return existing;
+         }
+      });
    }
 
-   private Set<SimpleString> getAuthorizationCacheEntry(String key) {
+   private Set<SimpleString> getAuthorizationCacheEntry(long epoch, String key) {
       if (authorizationCache == null) {
          return null;
       } else {
-         Set<SimpleString> value = authorizationCache.getIfPresent(key);
-         logger.trace("Get from authz cache; key: {}; value: {}", key, value);
-         return value;
+         AuthorizationCacheEntry entry = authorizationCache.getIfPresent(key);
+         logger.trace("Get from authz cache; key: {}; value: {}", key, entry);
+         if (entry == null || entry.epoch() != epoch) {
+            // an epoch that doesn't match is treated as a miss (e.g. due to concurrent invalidation)
+            return null;
+         }
+         return entry.addresses();
       }
    }
 
@@ -625,6 +649,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
          authorizationCache.invalidateAll();
          logger.trace("Invalidated authz cache");
       }
+      authorizationCacheInvalidationEpoch.incrementAndGet();
    }
 
    public void invalidateAuthenticationCache() {
@@ -653,7 +678,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
    private boolean checkAuthorizationCache(final SimpleString dest, final String user, final CheckType checkType) {
       boolean granted = false;
 
-      Set<SimpleString> act = getAuthorizationCacheEntry(createAuthorizationCacheKey(user, checkType));
+      Set<SimpleString> act = getAuthorizationCacheEntry(authorizationCacheInvalidationEpoch.get(), createAuthorizationCacheKey(user, checkType));
       if (act != null) {
          granted = act.contains(dest);
       }
@@ -700,7 +725,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
       }
    }
 
-   private String createAuthorizationCacheKey(String user, CheckType checkType) {
+   String createAuthorizationCacheKey(String user, CheckType checkType) {
       return user + "." + checkType.name();
    }
 
@@ -708,7 +733,7 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
       return authenticationCache;
    }
 
-   public Cache<String, Set<SimpleString>> getAuthorizationCache() {
+   public Cache<String, AuthorizationCacheEntry> getAuthorizationCache() {
       return authorizationCache;
    }
 
