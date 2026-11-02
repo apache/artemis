@@ -21,6 +21,7 @@ import java.util.Objects;
 
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.core.protocol.core.impl.PacketImpl;
+import org.apache.activemq.artemis.utils.ByteUtil;
 import org.apache.activemq.artemis.utils.DataConstants;
 
 public abstract class SessionContinuationMessage extends PacketImpl {
@@ -77,6 +78,7 @@ public abstract class SessionContinuationMessage extends PacketImpl {
    @Override
    public void decodeRest(final ActiveMQBuffer buffer) {
       int size = buffer.readInt();
+      ByteUtil.checkLength(size, buffer.readableBytes());
       body = new byte[size];
       buffer.readBytes(body);
       continues = buffer.readBoolean();

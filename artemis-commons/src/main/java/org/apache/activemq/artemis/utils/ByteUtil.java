@@ -51,6 +51,20 @@ public class ByteUtil {
       }
    }
 
+   /**
+    * Validates a length prefix read from a buffer before it is used to size an allocation (e.g.
+    * {@code new byte[length]}), guarding against a corrupt length forcing an unbounded allocation attempt.
+    *
+    * @param length        the declared length, as read from the buffer
+    * @param readableBytes the number of bytes actually remaining in the buffer ({@code buffer.readableBytes()})
+    * @throws IndexOutOfBoundsException if {@code length} is negative or greater than {@code readableBytes}
+    */
+   public static void checkLength(final int length, final int readableBytes) {
+      if (length < 0 || length > readableBytes) {
+         throw ActiveMQUtilBundle.BUNDLE.invalidLength(length, readableBytes);
+      }
+   }
+
    public static void debugFrame(Logger logger, String message, ByteBuf byteIn) {
       if (logger.isTraceEnabled()) {
          outFrame(logger, message, byteIn, false);

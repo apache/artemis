@@ -55,6 +55,23 @@ public class ByteUtilTest {
    }
 
    @Test
+   public void testCheckLengthAcceptsValidLength() {
+      ByteUtil.checkLength(0, 0);
+      ByteUtil.checkLength(5, 5);
+      ByteUtil.checkLength(5, 10);
+   }
+
+   @Test
+   public void testCheckLengthRejectsNegativeLength() {
+      assertThrows(IndexOutOfBoundsException.class, () -> ByteUtil.checkLength(-1, 10));
+   }
+
+   @Test
+   public void testCheckLengthRejectsLengthLargerThanReadableBytes() {
+      assertThrows(IndexOutOfBoundsException.class, () -> ByteUtil.checkLength(11, 10));
+   }
+
+   @Test
    public void testNonASCII() {
       assertEquals("aA", ByteUtil.toSimpleString(new byte[]{97, 0, 65, 0}));
       assertEquals(ByteUtil.NON_ASCII_STRING, ByteUtil.toSimpleString(new byte[]{0, 97, 0, 65}));

@@ -63,6 +63,10 @@ import static org.apache.activemq.artemis.utils.DataConstants.STRING;
  */
 public class TypedProperties {
 
+   // the smallest a single encoded property can be: a 0-length key (4-byte length prefix, DataConstants.SIZE_INT)
+   // plus a 1-byte type (DataConstants.SIZE_BYTE) with no further payload, e.g. NULL
+   public static final int MIN_PROPERTY_SIZE = DataConstants.SIZE_INT + DataConstants.SIZE_BYTE;
+
    private Map<SimpleString, PropertyValue> properties;
 
    private int size;
@@ -577,6 +581,10 @@ public class TypedProperties {
             size = 0;
          } else {
             int numHeaders = buffer.readInt();
+            final int maxPossibleHeaders = buffer.readableBytes() / MIN_PROPERTY_SIZE;
+            if (numHeaders < 0 || numHeaders > maxPossibleHeaders) {
+               throw ActiveMQUtilBundle.BUNDLE.invalidPropertyCount(numHeaders, maxPossibleHeaders);
+            }
 
             //optimize the case of no collisions to avoid any resize (it doubles the map size!!!) when load factor is reached
             properties = new HashMap<>(numHeaders, 1.0f);
@@ -972,6 +980,7 @@ public class TypedProperties {
 
       private BytesValue(final ByteBuf buffer) {
          int len = buffer.readInt();
+         ByteUtil.checkLength(len, buffer.readableBytes());
          val = new byte[len];
          buffer.readBytes(val);
       }

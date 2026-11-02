@@ -369,6 +369,168 @@ public class TypedPropertiesTest {
       buf.resetReaderIndex();
       assertFalse(searchProperty(SimpleString.of(""), buf, 0));
    }
+   /**
+    * Writes a property occupying exactly {@link TypedProperties#MIN_PROPERTY_SIZE} bytes.
+    */
+   private static void writeMinimalProperty(ByteBuf buf) {
+      SimpleString.writeSimpleString(buf, SimpleString.of(""));
+      buf.writeByte(DataConstants.NULL);
+   }
+
+   /**
+    * The reads performed during decoding would run off the end of the buffer and throw anyway, so assert on the
+    * message to confirm it was the up-front check that rejected the input and therefore that no allocation was sized
+    * from the bogus value.
+    */
+   private static void assertRejectedBy(String expectedCode, IndexOutOfBoundsException e) {
+      assertNotNull(e.getMessage(), "expected a message identifying the rejected value");
+      assertTrue(e.getMessage().contains(expectedCode), "unexpected message: " + e.getMessage());
+   }
+
+   /**
+    * A bytes property value length occupying all the remaining readable bytes is well formed and must be accepted.
+    */
+   @Test
+   public void testDecodeBytesPropertyAcceptsLengthEqualToReadableBytes() {
+      byte[] value = new byte[] {1, 2, 3};
+
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // 1 property
+      buf.writeInt(1);
+      // key
+      SimpleString.writeSimpleString(buf, SimpleString.of("k"));
+      // BYTES property; the value is the last thing in the buffer, so its length is exactly the bytes left to read
+      buf.writeByte(DataConstants.BYTES);
+      buf.writeInt(value.length);
+      buf.writeBytes(value);
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      decoded.decode(buf);
+
+      assertArrayEquals(value, (byte[]) decoded.getProperty(SimpleString.of("k")));
+   }
+
+   /**
+    * A bytes property value length just one byte beyond what the buffer holds must be rejected before the allocation
+    * is attempted.
+    */
+   @Test
+   public void testDecodeBytesPropertyRejectsLengthOneGreaterThanReadableBytes() {
+      byte[] value = new byte[] {1, 2, 3};
+
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // 1 property
+      buf.writeInt(1);
+      // key
+      SimpleString.writeSimpleString(buf, SimpleString.of("k"));
+      // BYTES property declaring one byte more than actually follows
+      buf.writeByte(DataConstants.BYTES);
+      buf.writeInt(value.length + 1);
+      buf.writeBytes(value);
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      assertRejectedBy("AMQ209005", assertThrows(IndexOutOfBoundsException.class, () -> decoded.decode(buf)));
+   }
+
+   /**
+    * A corrupt bytes property value length (e.g. {@link Integer#MAX_VALUE}) must be rejected before the allocation is
+    * attempted.
+    */
+   @Test
+   public void testDecodeBytesPropertyRejectsLengthLargerThanReadableBytes() {
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // 1 property
+      buf.writeInt(1);
+      // key
+      SimpleString.writeSimpleString(buf, SimpleString.of("k"));
+      // BYTES property with a bogus length; no payload bytes follow
+      buf.writeByte(DataConstants.BYTES);
+      buf.writeInt(Integer.MAX_VALUE);
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      assertRejectedBy("AMQ209005", assertThrows(IndexOutOfBoundsException.class, () -> decoded.decode(buf)));
+   }
+
+   /**
+    * A property count at the densest encoding the remaining bytes can hold is well formed and must be accepted, so that
+    * the sanity check cannot start rejecting legitimate messages.
+    */
+   @Test
+   public void testDecodeAcceptsPropertyCountAtMaximumPossibleGivenReadableBytes() {
+      final int numHeaders = 3;
+
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      buf.writeInt(numHeaders);
+      for (int i = 0; i < numHeaders; i++) {
+         writeMinimalProperty(buf);
+      }
+      buf.resetReaderIndex();
+
+      assertEquals(numHeaders, (buf.readableBytes() - DataConstants.SIZE_BYTE - DataConstants.SIZE_INT) / TypedProperties.MIN_PROPERTY_SIZE);
+
+      TypedProperties decoded = new TypedProperties();
+      decoded.decode(buf);
+
+      assertTrue(decoded.containsProperty(SimpleString.of("")));
+   }
+
+   /**
+    * A property count just one beyond what the remaining bytes could hold must be rejected before that allocation is
+    * attempted, even though real property data follows.
+    */
+   @Test
+   public void testDecodeRejectsPropertyCountOneGreaterThanPossibleGivenReadableBytes() {
+      final int numHeaders = 3;
+
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // claim one more property than the payload that follows could possibly hold
+      buf.writeInt(numHeaders + 1);
+      for (int i = 0; i < numHeaders; i++) {
+         writeMinimalProperty(buf);
+      }
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      assertRejectedBy("AMQ209006", assertThrows(IndexOutOfBoundsException.class, () -> decoded.decode(buf)));
+   }
+
+   /**
+    * A corrupt property count (e.g. {@link Integer#MAX_VALUE}) must be rejected before that allocation is attempted.
+    */
+   @Test
+   public void testDecodeRejectsPropertyCountLargerThanPossibleGivenReadableBytes() {
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // bogus property count; no property data follows
+      buf.writeInt(Integer.MAX_VALUE);
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      assertRejectedBy("AMQ209006", assertThrows(IndexOutOfBoundsException.class, () -> decoded.decode(buf)));
+   }
+
+   /**
+    * A negative property count must be rejected before that allocation is attempted.
+    */
+   @Test
+   public void testDecodeRejectsNegativePropertyCount() {
+      ByteBuf buf = Unpooled.buffer();
+      buf.writeByte(DataConstants.NOT_NULL);
+      // negative property count; no property data follows
+      buf.writeInt(-1);
+      buf.resetReaderIndex();
+
+      TypedProperties decoded = new TypedProperties();
+      assertRejectedBy("AMQ209006", assertThrows(IndexOutOfBoundsException.class, () -> decoded.decode(buf)));
+   }
 
    @BeforeEach
    public void setUp() throws Exception {
