@@ -75,8 +75,9 @@ public class Match<T> {
          // this one has to be done by last as we are using .* and it could be replaced wrongly if delimiter is '.'
          actMatch = actMatch.replace(wildcardConfiguration.getAnyWordsString(), String.format(WILDCARD_CHILD_REPLACEMENT_FORMAT, Pattern.quote(wildcardConfiguration.getDelimiterString())));
       }
-      // we need to anchor with eot to ensure we have a full match
-      pattern = Pattern.compile(actMatch + DOLLAR);
+      // we need to anchor with eot to ensure we have a full match;
+      // DOTALL ensures '.' can consume line terminators
+      pattern = Pattern.compile(actMatch + DOLLAR, Pattern.DOTALL);
       this.literal = literal;
    }
 

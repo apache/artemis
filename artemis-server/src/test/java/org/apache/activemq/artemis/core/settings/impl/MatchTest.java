@@ -17,12 +17,14 @@
 
 package org.apache.activemq.artemis.core.settings.impl;
 
+import java.time.Duration;
 import java.util.function.Predicate;
 
 import org.apache.activemq.artemis.core.config.WildcardConfiguration;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MatchTest {
@@ -72,5 +74,30 @@ public class MatchTest {
       assertTrue(predicate.test("$test.A.B"));
 
       assertFalse(predicate.test("$testing.A"));
+   }
+
+   @Test
+   public void testAnyChildMatchScalesLinearly() {
+      final String address = "activemq.management";
+      final Match<?> underTest = new Match<>(address + ".#", null, WildcardConfiguration.DEFAULT_WILDCARD_CONFIGURATION);
+
+      // A linear matcher resolves this easily within the timeout; a matcher that backtracks exponentially (e.g. without
+      // DOTALL) would take vastly longer than this deadline on an input this size.
+      assertTimeoutPreemptively(Duration.ofSeconds(5), () -> attemptMatch(underTest, address, 50_000));
+   }
+
+   /**
+    * Builds an address which cannot be consumed by {@code .} without {@code DOTALL}, so it never matches and the regex
+    * engine must fully explore the wildcard-child group before giving up.
+    */
+   private static void attemptMatch(final Match<?> match, final String addressPrefix, final int segments) {
+      final StringBuilder addressBuilder = new StringBuilder(addressPrefix);
+      for (int i = 0; i < segments; i++) {
+         addressBuilder.append(".x");
+      }
+      addressBuilder.append('\n');
+      final String address = addressBuilder.toString();
+
+      match.getPattern().matcher(address).matches();
    }
 }
