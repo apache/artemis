@@ -1208,86 +1208,105 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
       } else {
          startedTX = false;
       }
-      if (context.getMirrorSource() == null) {
-         message.clearAMQPProperties();
-      }
-      message.clearInternalProperties();
-      Bindings bindings;
-      final AddressInfo addressInfo = checkAddress(context, address);
-
-      final RoutingStatus status;
-      if (bindingMove != null) {
-         context.clear();
-         context.setReusable(false);
-         bindingMove.route(message, context);
-         if (addressInfo != null) {
-            addressInfo.incrementRoutedMessageCount();
-         }
-         status = RoutingStatus.OK;
-      } else {
-         bindings = simpleRoute(address, context, message, addressInfo);
-         if (logger.isDebugEnabled()) {
-            if (bindings != null) {
-               logger.debug("PostOffice::simpleRoute returned bindings with size = {}", bindings.getBindings().size());
-            } else {
-               logger.debug("PostOffice::simpleRoute null as bindings");
-            }
-         }
-         if (bindings == null) {
-            context.setReusable(false);
-            context.clear();
-            if (addressInfo != null) {
-               addressInfo.incrementUnRoutedMessageCount();
-            }
-            // this is a debug and not warn because this could be a regular scenario on publish-subscribe queues (or topic subscriptions on JMS)
-            logger.debug("Couldn't find any bindings for address={} on message={}", address, message);
-            status = RoutingStatus.NO_BINDINGS;
-         } else {
-            status = RoutingStatus.OK;
-         }
-      }
-
-      if (server.hasBrokerMessagePlugins()) {
-         server.callBrokerMessagePlugins(plugin -> plugin.beforeMessageRoute(message, context, direct, rejectDuplicates));
-      }
-
-      logger.trace("Message after routed={}\n{}", message, context);
-
-      final RoutingStatus finalStatus;
+      boolean txOpen = startedTX;
       try {
-         if (status == RoutingStatus.NO_BINDINGS) {
-            finalStatus = maybeSendToDLA(message, context, address, sendToDLA);
+         if (context.getMirrorSource() == null) {
+            message.clearAMQPProperties();
+         }
+         message.clearInternalProperties();
+         Bindings bindings;
+         final AddressInfo addressInfo = checkAddress(context, address);
+
+         final RoutingStatus status;
+         if (bindingMove != null) {
+            context.clear();
+            context.setReusable(false);
+            bindingMove.route(message, context);
+            if (addressInfo != null) {
+               addressInfo.incrementRoutedMessageCount();
+            }
+            status = RoutingStatus.OK;
          } else {
-            finalStatus = status;
-            try {
-               if (context.getQueueCount() > 0) {
-                  processRoute(message, context, direct);
+            bindings = simpleRoute(address, context, message, addressInfo);
+            if (logger.isDebugEnabled()) {
+               if (bindings != null) {
+                  logger.debug("PostOffice::simpleRoute returned bindings with size = {}", bindings.getBindings().size());
                } else {
-                  if (message.isLargeMessage()) {
-                     ((LargeServerMessage) message).deleteFile();
-                  }
+                  logger.debug("PostOffice::simpleRoute null as bindings");
                }
-            } catch (ActiveMQAddressFullException e) {
-               if (startedTX) {
-                  context.getTransaction().rollback();
-               } else if (context.getTransaction() != null) {
-                  context.getTransaction().markAsRollbackOnly(e);
+            }
+            if (bindings == null) {
+               context.setReusable(false);
+               context.clear();
+               if (addressInfo != null) {
+                  addressInfo.incrementUnRoutedMessageCount();
                }
-               throw e;
+               // this is a debug and not warn because this could be a regular scenario on publish-subscribe queues (or topic subscriptions on JMS)
+               logger.debug("Couldn't find any bindings for address={} on message={}", address, message);
+               status = RoutingStatus.NO_BINDINGS;
+            } else {
+               status = RoutingStatus.OK;
             }
          }
-         if (startedTX) {
-            context.getTransaction().commit();
-         }
+
          if (server.hasBrokerMessagePlugins()) {
-            server.callBrokerMessagePlugins(plugin -> plugin.afterMessageRoute(message, context, direct, rejectDuplicates, finalStatus));
+            server.callBrokerMessagePlugins(plugin -> plugin.beforeMessageRoute(message, context, direct, rejectDuplicates));
          }
-         return finalStatus;
-      } catch (Exception e) {
-         if (server.hasBrokerMessagePlugins()) {
-            server.callBrokerMessagePlugins(plugin -> plugin.onMessageRouteException(message, context, direct, rejectDuplicates, e));
+
+         logger.trace("Message after routed={}\n{}", message, context);
+
+         final RoutingStatus finalStatus;
+         try {
+            if (status == RoutingStatus.NO_BINDINGS) {
+               finalStatus = maybeSendToDLA(message, context, address, sendToDLA);
+            } else {
+               finalStatus = status;
+               try {
+                  if (context.getQueueCount() > 0) {
+                     processRoute(message, context, direct);
+                  } else {
+                     if (message.isLargeMessage()) {
+                        ((LargeServerMessage) message).deleteFile();
+                     }
+                  }
+               } catch (ActiveMQAddressFullException e) {
+                  if (!startedTX && context.getTransaction() != null) {
+                     context.getTransaction().markAsRollbackOnly(e);
+                  }
+                  throw e;
+               }
+            }
+            if (txOpen) {
+               context.getTransaction().commit();
+               txOpen = false;
+            }
+            if (server.hasBrokerMessagePlugins()) {
+               server.callBrokerMessagePlugins(plugin -> plugin.afterMessageRoute(message, context, direct, rejectDuplicates, finalStatus));
+            }
+            return finalStatus;
+         } catch (Exception e) {
+            if (txOpen) {
+               txOpen = false;
+               rollbackSafely(context.getTransaction(), e);
+            }
+            if (server.hasBrokerMessagePlugins()) {
+               server.callBrokerMessagePlugins(plugin -> plugin.onMessageRouteException(message, context, direct, rejectDuplicates, e));
+            }
+            throw e;
          }
-         throw e;
+      } catch (Throwable t) {
+         if (txOpen) {
+            rollbackSafely(context.getTransaction(), t);
+         }
+         throw t;
+      }
+   }
+
+   private void rollbackSafely(final Transaction tx, final Throwable cause) {
+      try {
+         tx.rollback();
+      } catch (Exception rollbackEx) {
+         cause.addSuppressed(rollbackEx);
       }
    }
 

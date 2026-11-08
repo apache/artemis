@@ -18,6 +18,7 @@ package org.apache.activemq.artemis.tests.unit.core.postoffice.impl;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,13 +31,16 @@ import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
 import org.apache.activemq.artemis.api.core.Pair;
 import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.config.Configuration;
+import org.apache.activemq.artemis.core.persistence.StorageManager;
 import org.apache.activemq.artemis.core.persistence.impl.journal.JournalStorageManager;
 import org.apache.activemq.artemis.core.persistence.impl.nullpm.NullStorageManager;
 import org.apache.activemq.artemis.core.postoffice.DuplicateIDCache;
 import org.apache.activemq.artemis.core.postoffice.PostOffice;
 import org.apache.activemq.artemis.core.postoffice.impl.DuplicateIDCaches;
 import org.apache.activemq.artemis.core.server.impl.PostOfficeJournalLoader;
+import org.apache.activemq.artemis.core.transaction.Transaction;
 import org.apache.activemq.artemis.core.transaction.impl.ResourceManagerImpl;
+import org.apache.activemq.artemis.core.transaction.impl.TransactionImpl;
 import org.apache.activemq.artemis.tests.unit.core.server.impl.fakes.FakePostOffice;
 import org.apache.activemq.artemis.tests.unit.util.FakePagingManager;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
@@ -51,6 +55,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class DuplicateDetectionUnitTest extends ActiveMQTestBase {
@@ -191,5 +196,56 @@ public class DuplicateDetectionUnitTest extends ActiveMQTestBase {
       cache.addToCache(same);
       cache.addToCache(same);
       assertTrue(cache.contains(same));
+   }
+
+   @Test
+   public void testInFlightClearDeleteLoadAndCompletedTx() throws Exception {
+      StorageManager storageManager = new NullStorageManager();
+      SimpleString address = SimpleString.of("inFlightAddress");
+
+      verifyInFlightCacheState(DuplicateIDCaches.inMemory(address, 2), storageManager, false);
+      verifyInFlightCacheState(DuplicateIDCaches.persistent(address, 2, storageManager), storageManager, true);
+   }
+
+   private void verifyInFlightCacheState(DuplicateIDCache cache, StorageManager storageManager, boolean persistent) throws Exception {
+      byte[] id1 = "id1".getBytes();
+      Transaction tx1 = new TransactionImpl(storageManager);
+      cache.addToCache(id1, tx1, true);
+      assertTrue(cache.contains(id1));
+      if (persistent) {
+         assertThrows(IllegalStateException.class, () -> cache.load(Collections.emptyList()));
+      }
+
+      // deleteFromCache removes an in-flight id and prevents its later commit from re-adding it
+      assertTrue(cache.deleteFromCache(id1));
+      assertFalse(cache.contains(id1));
+      tx1.commit();
+      assertFalse(cache.contains(id1));
+
+      // clear removes in-flight ids, allows load(), and prevents a later commit from re-adding them
+      byte[] id2 = "id2".getBytes();
+      Transaction tx2 = new TransactionImpl(storageManager);
+      cache.addToCache(id2, tx2, true);
+      assertTrue(cache.contains(id2));
+      cache.clear();
+      assertFalse(cache.contains(id2));
+      cache.load(Collections.emptyList());
+      tx2.commit();
+      assertFalse(cache.contains(id2));
+
+      // addOperation on an already rolled-back tx releases immediately
+      byte[] id3 = "id3".getBytes();
+      Transaction rolledBack = new TransactionImpl(storageManager);
+      rolledBack.rollback();
+      cache.addToCache(id3, rolledBack, true);
+      assertFalse(cache.contains(id3));
+
+      // addOperation on an already committed tx promotes immediately
+      byte[] id4 = "id4".getBytes();
+      Transaction committed = new TransactionImpl(storageManager);
+      committed.commit();
+      cache.addToCache(id4, committed, true);
+      assertTrue(cache.contains(id4));
+      assertEquals(1, cache.getMap().size());
    }
 }
