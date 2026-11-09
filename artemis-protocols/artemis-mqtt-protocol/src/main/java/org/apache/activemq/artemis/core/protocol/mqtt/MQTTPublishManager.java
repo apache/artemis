@@ -17,9 +17,11 @@
 package org.apache.activemq.artemis.core.protocol.mqtt;
 
 import java.lang.invoke.MethodHandles;
-import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.TreeMap;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
@@ -32,6 +34,7 @@ import io.netty.handler.codec.mqtt.MqttPublishMessage;
 import io.netty.handler.codec.mqtt.MqttPublishVariableHeader;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
+import org.apache.activemq.artemis.api.core.ActiveMQPropertyConversionException;
 import org.apache.activemq.artemis.api.core.ActiveMQSecurityException;
 import org.apache.activemq.artemis.api.core.ICoreMessage;
 import org.apache.activemq.artemis.api.core.Message;
@@ -492,16 +495,10 @@ public class MQTTPublishManager {
       }
 
       if (message.containsProperty(MQTT_USER_PROPERTY_EXISTS_KEY)) {
-         MqttProperties.StringPair[] orderedProperties = new MqttProperties.StringPair[message.getIntProperty(MQTT_USER_PROPERTY_EXISTS_KEY)];
-         for (SimpleString propertyName : message.getPropertyNames()) {
-            if (propertyName.startsWith(MQTT_USER_PROPERTY_KEY_PREFIX_SIMPLE)) {
-               SimpleString[] split = propertyName.split('.');
-               int position = Integer.parseInt(split[4].toString());
-               String key = propertyName.subSeq(MQTT_USER_PROPERTY_KEY_PREFIX_SIMPLE.length() + split[4].length() + 1, propertyName.length()).toString();
-               orderedProperties[position] = new MqttProperties.StringPair(key, message.getStringProperty(propertyName));
-            }
+         Collection<MqttProperties.StringPair> userProperties = getUserProperties(message);
+         if (!userProperties.isEmpty()) {
+            props.add(new MqttProperties.UserProperties(userProperties));
          }
-         props.add(new MqttProperties.UserProperties(Arrays.asList(orderedProperties)));
       }
 
       if (message.containsProperty(MQTT_CONTENT_TYPE_KEY)) {
@@ -526,6 +523,113 @@ public class MQTTPublishManager {
          props.add(new MqttProperties.IntegerProperty(PUBLICATION_EXPIRY_INTERVAL.value(), messageExpiryInterval));
       }
       return props;
+   }
+
+   /**
+    * Reconstruct the MQTT user properties (in their original order) from the core message properties where they were
+    * stored using names of the form {@code mqtt.ordered.user.property.<position>.<key>}.
+    * <p>
+    * These names and values are just regular core message properties so there's no guarantee they are well-formed.
+    * Processing this data is best effort. Problems are logged, but procesing continues so as not to fail the dispatch
+    * of the whole message.
+    * <p>
+    * {@code mqtt.user.property.exists} is enforced as an upper bound on the number of user properties sent to the
+    * client. Any surplus is discarded from the end of the (position-ordered) sequence. If it can't be trusted as an
+    * actual count (e.g. it's missing, not an integer, or negative) then it's treated as {@code 0}, i.e. no user
+    * properties are sent, rather than leaving the result unbounded.
+    *
+    * @see MQTTUtil#createServerMessage(MQTTSession, SimpleString, MqttPublishMessage)
+    */
+   private Collection<MqttProperties.StringPair> getUserProperties(ICoreMessage message) {
+      NavigableMap<Integer, MqttProperties.StringPair> orderedProperties = new TreeMap<>();
+      int inspectedCount = 0;
+
+      final int encodedCount = getEncodedUserPropertyCount(message);
+
+      for (SimpleString propertyName : message.getPropertyNames()) {
+         if (!propertyName.startsWith(MQTT_USER_PROPERTY_KEY_PREFIX_SIMPLE)) {
+            continue;
+         }
+
+         inspectedCount++;
+
+         // the prefix guarantees at least 5 tokens so the position is always split[4]
+         SimpleString[] split = propertyName.split('.');
+         final int position;
+         try {
+            position = Integer.parseInt(split[4].toString());
+         } catch (NumberFormatException e) {
+            MQTTLogger.LOGGER.userPropertyPositionNotInteger(propertyName, message.getMessageID(), session.getState().getClientId());
+            continue;
+         }
+
+         if (position < 0) {
+            MQTTLogger.LOGGER.userPropertyPositionNegative(propertyName, message.getMessageID(), session.getState().getClientId(), position);
+            continue;
+         }
+
+         final int keyStart = MQTT_USER_PROPERTY_KEY_PREFIX_SIMPLE.length() + split[4].length() + 1;
+         if (keyStart > propertyName.length()) {
+            MQTTLogger.LOGGER.userPropertyMissingKey(propertyName, message.getMessageID(), session.getState().getClientId());
+            continue;
+         }
+         final String key = propertyName.subSeq(keyStart, propertyName.length()).toString();
+
+         final String value;
+         try {
+            value = message.getStringProperty(propertyName);
+         } catch (ActiveMQPropertyConversionException e) {
+            MQTTLogger.LOGGER.userPropertyValueNotString(propertyName, message.getMessageID(), session.getState().getClientId());
+            continue;
+         }
+
+         MqttProperties.StringPair replaced = orderedProperties.put(position, new MqttProperties.StringPair(key, value));
+         if (replaced != null) {
+            MQTTLogger.LOGGER.userPropertyPositionDuplicated(propertyName, message.getMessageID(), session.getState().getClientId(), replaced.key, position);
+         }
+      }
+
+      if (orderedProperties.size() > encodedCount) {
+         /*
+          * Discard from the tail of the position-ordered sequence rather than from an arbitrary point. The iteration
+          * above visits the message properties in an undefined order, so the surplus can only be identified once
+          * they've all been collected and sorted.
+          */
+         MQTTLogger.LOGGER.userPropertyCountExceeded(orderedProperties.size(), message.getMessageID(), session.getState().getClientId(), MQTT_USER_PROPERTY_EXISTS_KEY, encodedCount);
+         while (orderedProperties.size() > encodedCount) {
+            orderedProperties.pollLastEntry();
+         }
+      } else if (inspectedCount != encodedCount) {
+         MQTTLogger.LOGGER.userPropertyCountMismatch(inspectedCount, message.getMessageID(), session.getState().getClientId(), MQTT_USER_PROPERTY_EXISTS_KEY, encodedCount);
+      }
+
+      return orderedProperties.values();
+   }
+
+   /**
+    * Get the value of {@code mqtt.user.property.exists} to use as a limit on the number of MQTT user properties to
+    * send. It is a regular core message property so it carries no guarantees. If it's missing, of a type that can't be
+    * converted to an integer, or negative, then {@code 0} is returned so that no user properties are sent.
+    */
+   private int getEncodedUserPropertyCount(ICoreMessage message) {
+      Integer encodedCount;
+      try {
+         encodedCount = message.getIntProperty(MQTT_USER_PROPERTY_EXISTS_KEY);
+      } catch (ActiveMQPropertyConversionException | NumberFormatException e) {
+         encodedCount = null;
+      }
+
+      if (encodedCount == null) {
+         MQTTLogger.LOGGER.userPropertyCountNotInteger(message.getMessageID(), session.getState().getClientId(), MQTT_USER_PROPERTY_EXISTS_KEY);
+         return 0;
+      }
+
+      if (encodedCount < 0) {
+         MQTTLogger.LOGGER.userPropertyCountNegative(message.getMessageID(), session.getState().getClientId(), MQTT_USER_PROPERTY_EXISTS_KEY, encodedCount);
+         return 0;
+      }
+
+      return encodedCount;
    }
 
    private int decideQoS(Message message, ServerConsumer consumer) {

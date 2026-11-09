@@ -32,11 +32,20 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import io.netty.handler.codec.mqtt.MqttMessageType;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.api.core.client.ActiveMQClient;
+import org.apache.activemq.artemis.api.core.client.ClientMessage;
+import org.apache.activemq.artemis.api.core.client.ClientProducer;
+import org.apache.activemq.artemis.api.core.client.ClientSession;
+import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
+import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTInterceptor;
+import org.apache.activemq.artemis.core.protocol.mqtt.MQTTUtil;
 import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5TestSupport;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.tests.util.Wait;
@@ -1313,6 +1322,231 @@ public class PublishTests extends MQTT5TestSupport {
       assertTrue(latch.await(2, TimeUnit.SECONDS));
       consumer.disconnect();
       consumer.close();
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyKeysWithDots() throws Exception {
+      final String CONSUMER_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = this.getTopicName();
+      final List<UserProperty> userProperties = List.of(
+         new UserProperty("a.b.c", "v1"),
+         new UserProperty(".", "v2"),
+         new UserProperty("123", "v3"),
+         new UserProperty("4.5", "v4"),
+         new UserProperty(".leading", "v5"),
+         new UserProperty("trailing.", "v6"),
+         new UserProperty("", "v7"),
+         // The same name is allowed to appear more than once. See section 3.1.2.11.8 of MQTT 5 spec.
+         new UserProperty("a.b.c", "v8"));
+
+      final CountDownLatch latch = new CountDownLatch(1);
+      final AtomicReference<List<UserProperty>> received = new AtomicReference<>();
+      MqttClient consumer = createPahoClient(CONSUMER_ID);
+      consumer.connect();
+      consumer.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) throws Exception {
+            received.set(message.getProperties().getUserProperties());
+            latch.countDown();
+         }
+      });
+      consumer.subscribe(TOPIC, 2);
+
+      MqttClient producer = createPahoClient("producer");
+      producer.connect();
+      MqttMessage m = new MqttMessage();
+      m.setQos(2);
+      MqttProperties properties = new MqttProperties();
+      properties.setUserProperties(userProperties);
+      m.setProperties(properties);
+      producer.publish(TOPIC, m);
+      producer.disconnect();
+      producer.close();
+
+      assertTrue(latch.await(2, TimeUnit.SECONDS), "Message was never received");
+      consumer.disconnect();
+      consumer.close();
+
+      assertEquals(userProperties.size(), received.get().size());
+      for (int i = 0; i < userProperties.size(); i++) {
+         assertEquals(userProperties.get(i).getKey(), received.get().get(i).getKey(), "Wrong key at position " + i);
+         assertEquals(userProperties.get(i).getValue(), received.get().get(i).getValue(), "Wrong value at position " + i);
+      }
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testFakeUserPropertyExistsCount() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         // the count doesn't match the number of properties actually on the message
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, Integer.MAX_VALUE);
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k", "v");
+      });
+
+      assertEquals(1, received.size());
+      assertEquals("k", received.get(0).getKey());
+      assertEquals("v", received.get(0).getValue());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testMalformedUserPropertyNames() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, 2);
+         // no position (i.e. the whole suffix looks like a key)
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "noPosition", "ignored");
+         // the position is not an integer
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "x.notAnInt", "ignored");
+         // the position is larger than an integer
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + Long.MAX_VALUE + ".tooBig", "ignored");
+         // the position is empty
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + ".emptyPosition", "ignored");
+         // there's a position, but no key
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "7", "ignored");
+         // the value can't be converted to a string
+         m.putBytesProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "8.badValue", new byte[]{0x1});
+         // these two are well-formed and must still be delivered in the encoded order
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "5.second", "2");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "1.first", "1");
+      });
+
+      assertEquals(2, received.size());
+      assertEquals("first", received.get(0).getKey());
+      assertEquals("1", received.get(0).getValue());
+      assertEquals("second", received.get(1).getKey());
+      assertEquals("2", received.get(1).getValue());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testDuplicateUserPropertyPosition() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, 2);
+         // both properties claim the same position so only one of them can survive
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k1", "v1");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k2", "v2");
+      });
+
+      assertEquals(1, received.size());
+      assertTrue(Arrays.asList("k1", "k2").contains(received.get(0).getKey()));
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyCountCapsProperties() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         // the count is lower than the number of properties actually on the message
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, 2);
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k0", "v0");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "1.k1", "v1");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "2.k2", "v2");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "3.k3", "v3");
+      });
+
+      // the surplus is dropped from the end of the position-ordered sequence
+      assertEquals(2, received.size());
+      assertEquals("k0", received.get(0).getKey());
+      assertEquals("v0", received.get(0).getValue());
+      assertEquals("k1", received.get(1).getKey());
+      assertEquals("v1", received.get(1).getValue());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyCountCapsPropertiesWithSparsePositions() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         // the positions are sparse so the cap can only be applied after they've all been collected and sorted
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, 2);
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "9.k9", "v9");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "3.k3", "v3");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "7.k7", "v7");
+      });
+
+      assertEquals(2, received.size());
+      assertEquals("k3", received.get(0).getKey());
+      assertEquals("v3", received.get(0).getValue());
+      assertEquals("k7", received.get(1).getKey());
+      assertEquals("v7", received.get(1).getValue());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyCountZero() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, 0);
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k0", "v0");
+      });
+
+      assertTrue(received.isEmpty());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyCountNegative() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         // a negative count can't be trusted as an actual count, so no user properties are sent
+         m.putIntProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, -1);
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k0", "v0");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "1.k1", "v1");
+      });
+
+      assertTrue(received.isEmpty());
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testUserPropertyCountNotAnInteger() throws Exception {
+      List<UserProperty> received = sendViaCoreAndReceiveUserProperties(m -> {
+         // a count which can't be converted to an integer can't be trusted as an actual count, so no user properties are sent
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_EXISTS_KEY, "notAnInt");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "0.k0", "v0");
+         m.putStringProperty(MQTTUtil.MQTT_USER_PROPERTY_KEY_PREFIX + "1.k1", "v1");
+      });
+
+      assertTrue(received.isEmpty());
+   }
+
+   /**
+    * Send a message to the given MQTT topic using the core protocol (so that arbitrary properties can be set on it)
+    * and return the user properties of the MQTT message received by a subscriber on that topic.
+    */
+   private List<UserProperty> sendViaCoreAndReceiveUserProperties(Consumer<ClientMessage> decorator) throws Exception {
+      final String CONSUMER_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = this.getTopicName();
+
+      final CountDownLatch latch = new CountDownLatch(1);
+      final AtomicReference<MqttMessage> received = new AtomicReference<>();
+      MqttClient consumer = createPahoClient(CONSUMER_ID);
+      consumer.connect();
+      consumer.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) throws Exception {
+            received.set(message);
+            latch.countDown();
+         }
+      });
+      consumer.subscribe(TOPIC, 1);
+
+      assertEquals(1, getSubscriptionQueue(TOPIC, CONSUMER_ID).getConsumerCount());
+
+      ServerLocator locator = addServerLocator(ActiveMQClient.createServerLocator("vm://0"));
+      ClientSessionFactory csf = addSessionFactory(locator.createSessionFactory());
+      ClientSession coreSession = addClientSession(csf.createSession());
+      ClientProducer coreProducer = coreSession.createProducer(MQTTUtil.getCoreAddressFromMqttTopic(TOPIC, server.getConfiguration().getWildcardConfiguration()));
+
+      ClientMessage m = coreSession.createMessage(true);
+      decorator.accept(m);
+      coreProducer.send(m);
+      coreSession.close();
+
+      assertTrue(latch.await(5, TimeUnit.SECONDS), "Message was never received");
+      Wait.assertEquals(1L, () -> getSubscriptionQueue(TOPIC, CONSUMER_ID).getMessagesAcknowledged(), 2000, 50);
+
+      consumer.disconnect();
+      consumer.close();
+
+      return received.get().getProperties().getUserProperties();
    }
 
    /**

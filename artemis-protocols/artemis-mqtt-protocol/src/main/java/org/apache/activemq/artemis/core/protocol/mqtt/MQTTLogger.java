@@ -16,6 +16,7 @@
  */
 package org.apache.activemq.artemis.core.protocol.mqtt;
 
+import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.server.MessageReference;
 import org.apache.activemq.artemis.logs.BundleFactory;
 import org.apache.activemq.artemis.logs.annotation.LogBundle;
@@ -85,4 +86,31 @@ public interface MQTTLogger {
 
    @LogMessage(id = 834017, value = "Ignoring duplicate MQTT QoS2 PUBLISH (DUP flag set); packet ID: {}; client ID: {}. Expected reuse of an in-flight packet ID.", level = LogMessage.Level.INFO)
    void ignoringExpectedDuplicatePacketId(long packetId, String clientId);
+
+   @LogMessage(id = 834018, value = "Skipping MQTT user property {} on message {} for client {} because its position is not an integer.", level = LogMessage.Level.WARN)
+   void userPropertyPositionNotInteger(SimpleString propertyName, long messageId, String clientId);
+
+   @LogMessage(id = 834019, value = "Skipping MQTT user property {} on message {} for client {} because its position ({}) is negative.", level = LogMessage.Level.WARN)
+   void userPropertyPositionNegative(SimpleString propertyName, long messageId, String clientId, int position);
+
+   @LogMessage(id = 834020, value = "Skipping MQTT user property {} on message {} for client {} because it has no key.", level = LogMessage.Level.WARN)
+   void userPropertyMissingKey(SimpleString propertyName, long messageId, String clientId);
+
+   @LogMessage(id = 834021, value = "Skipping MQTT user property {} on message {} for client {} because its value is not a string.", level = LogMessage.Level.WARN)
+   void userPropertyValueNotString(SimpleString propertyName, long messageId, String clientId);
+
+   @LogMessage(id = 834022, value = "MQTT user property {} on message {} for client {} replaced the user property with key {} previously found at position {}.", level = LogMessage.Level.WARN)
+   void userPropertyPositionDuplicated(SimpleString propertyName, long messageId, String clientId, String replacedKey, int position);
+
+   @LogMessage(id = 834023, value = "Found {} MQTT user properties on message {} for client {}, but {} is {}.", level = LogMessage.Level.WARN)
+   void userPropertyCountMismatch(int foundCount, long messageId, String clientId, String countPropertyName, Integer countPropertyValue);
+
+   @LogMessage(id = 834024, value = "Found {} MQTT user properties on message {} for client {}, but {} is {}; discarding the surplus from the end.", level = LogMessage.Level.WARN)
+   void userPropertyCountExceeded(int foundCount, long messageId, String clientId, String countPropertyName, int countPropertyValue);
+
+   @LogMessage(id = 834025, value = "Discarding all MQTT user properties on message {} for client {} because {} is absent or not an integer.", level = LogMessage.Level.WARN)
+   void userPropertyCountNotInteger(long messageId, String clientId, String countPropertyName);
+
+   @LogMessage(id = 834026, value = "Discarding all MQTT user properties on message {} for client {} because {} is negative ({}).", level = LogMessage.Level.WARN)
+   void userPropertyCountNegative(long messageId, String clientId, String countPropertyName, int countPropertyValue);
 }
