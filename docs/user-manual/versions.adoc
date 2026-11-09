@@ -28,6 +28,9 @@ Use `--ascii` for plain ASCII output.
 Users of the AMQP broker connection Senders and Receivers are encouraged to migrate to the newer AMQP Bridge configurations that provide more robust and configurable send to and receive from topologies.
 * Core Federation is now deprecated and users are encouraged to begin migrating to the AMQP Federation feature instead.
 * xref:logging.adoc#suppressing-a-specific-log-code[A new Log4j2 filter is available] to make it easy to suppress log entries with specific Artemis xref:logging.adoc#log-codes[log codes].
+* Openwire acceptors now default to a maximum allowed frame size of 10 megabytes, messages larger than that will trigger a connection close.
+Users can add the acceptor option `openwireMaxFrameSize=X` to configure a larger value if there messages exceed the default limit.
+Some additional frame and message body size controls were also added for openwire and are described in the openwire documentation.
 
 === Upgrading from 2.57.0
 

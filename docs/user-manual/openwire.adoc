@@ -10,6 +10,22 @@ See the general xref:protocols-interoperability.adoc#protocols-and-interoperabil
 
 Refer to the OpenWire xref:examples.adoc[examples] for a look at this functionality in action.
 
+== Openwire frame size restrictions
+
+In Openwire all commands consist of a single frame of encoded bytes including messages e.g. TextMessage, MapMessage etc.
+In order to control the maximum size of a single frame that can be handled by the broker a few options exist, these can also be seen as a means of controlling the maximum message size the broker will accept.
+
+openwireMaxInitialFrameSize::
+It specifies the maximum size of any frames that arrive prior to the client connection having been authenticated, the default value is 64 kilobytes.
+
+openwireMaxFrameSize::
+It specifies the maximum size of any frames that arrive following successful connection authentication.
+This can be used as a control on the maximum size of any message sent from an Openwire client, the default is 10 megabytes.
+
+openwireMaxInflatedMessageDataSize::
+It specifies the maximum size of any compressed message body data can inflate to before an error triggers connection failure.
+The default is to use the value specified in ```maxFrameSize``` times two.
+
 == Connection Monitoring
 
 OpenWire has a few parameters to control how each connection is monitored, they are:

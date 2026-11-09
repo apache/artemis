@@ -31,6 +31,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
 
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelPipeline;
 import org.apache.activemq.advisory.AdvisorySupport;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
@@ -43,6 +45,7 @@ import org.apache.activemq.artemis.api.core.client.TopologyMember;
 import org.apache.activemq.artemis.core.persistence.CoreMessageObjectPools;
 import org.apache.activemq.artemis.core.protocol.openwire.amq.AMQConnectionContext;
 import org.apache.activemq.artemis.core.remoting.impl.netty.NettyAcceptor;
+import org.apache.activemq.artemis.core.remoting.impl.netty.NettyConnection;
 import org.apache.activemq.artemis.core.remoting.impl.netty.NettyServerConnection;
 import org.apache.activemq.artemis.core.remoting.impl.netty.TransportConstants;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
@@ -132,6 +135,24 @@ public class OpenWireProtocolManager extends AbstractProtocolManager<Command, Op
    // this is to prevent large messages allocating really huge packets
    private int openwireMaxPacketChunkSize = 100 * 1024;
 
+   // The max frame size for any incoming frame prior to the ConnectionInfo
+   // command arriving to authenticate the client.
+   private int openwireInitialMaxFrameSize = 64 * 1024;
+
+   // Max size of any Openwire frame that will be accepted by this connection after
+   // the ConnectionInfo is received and processed. This is an effective limit on
+   // Openwire messages as well as all other Openwire commands. Openwire frames do
+   // not allow continuations which is why this will also limit max message size.
+   // Default is set to 10MB to mirror the defaults in ActiveMQ and prevent over
+   // large frame handling at connect time.
+   private int openwireMaxFrameSize = 10 * 1024 * 1024;
+
+   // Controls how large an inflated message body binary encoding is allowed to become
+   // before an error is triggered and the connection is dropped for a message size
+   // violation. This value is initialized as not set (-1) and the default will be taken
+   // as two times the max frame size value configured.
+   private int openwireMaxInflatedMessageDataSize = -1;
+
    //http://activemq.apache.org/activemq-inactivitymonitor.html
    private long maxInactivityDuration = 30 * 1000L;
    private long maxInactivityDurationInitalDelay = 10 * 1000L;
@@ -143,19 +164,6 @@ public class OpenWireProtocolManager extends AbstractProtocolManager<Command, Op
    private boolean suppressInternalManagementObjects = true;
 
    private int openWireDestinationCacheSize = 16;
-
-   /**
-    * If defined, LargeMessages will be sent in chunks to the network. Notice that the system will still load the entire
-    * file in memory before sending on the stream. This should avoid just a big buffer allocated.
-    */
-   public int getOpenwireMaxPacketChunkSize() {
-      return openwireMaxPacketChunkSize;
-   }
-
-   public OpenWireProtocolManager setOpenwireMaxPacketChunkSize(int openwireMaxPacketChunkSize) {
-      this.openwireMaxPacketChunkSize = openwireMaxPacketChunkSize;
-      return this;
-   }
 
    private final OpenWireFormat wireFormat;
 
@@ -229,6 +237,55 @@ public class OpenWireProtocolManager extends AbstractProtocolManager<Command, Op
     */
    public OpenWireProtocolManager setOpenwireUseDuplicateDetectionOnFailover(boolean openwireUseDuplicateDetectionOnFailover) {
       this.openwireUseDuplicateDetectionOnFailover = openwireUseDuplicateDetectionOnFailover;
+      return this;
+   }
+
+   /**
+    * If defined, LargeMessages will be sent in chunks to the network. Notice that the system will still load the entire
+    * file in memory before sending on the stream. This should avoid just a big buffer allocated.
+    */
+   public int getOpenwireMaxPacketChunkSize() {
+      return openwireMaxPacketChunkSize;
+   }
+
+   public OpenWireProtocolManager setOpenwireMaxPacketChunkSize(int openwireMaxPacketChunkSize) {
+      this.openwireMaxPacketChunkSize = openwireMaxPacketChunkSize;
+      return this;
+   }
+
+   /**
+    * {@return the max allowed size of any openwire frame before an error is triggered}
+    */
+   public int getOpenwireMaxFrameSize() {
+      return openwireMaxFrameSize;
+   }
+
+   public OpenWireProtocolManager setOpenwireMaxFrameSize(int openwireMaxFrameSize) {
+      this.openwireMaxFrameSize = openwireMaxFrameSize;
+      return this;
+   }
+
+   /**
+    * {@return the max allowed size of any openwire frame prior to the connection info command}
+    */
+   public int getOpenwireInitialMaxFrameSize() {
+      return openwireInitialMaxFrameSize;
+   }
+
+   public OpenWireProtocolManager setOpenwireInitialMaxFrameSize(int openwireInitialMaxFrameSize) {
+      this.openwireInitialMaxFrameSize = openwireInitialMaxFrameSize;
+      return this;
+   }
+
+   /**
+    * {@return the max allowed size of any compressed openwire message body encoding can have after inflation}
+    */
+   public int getOpenwireMaxInflatedMessageDataSize() {
+      return openwireMaxInflatedMessageDataSize >= 0 ? openwireMaxInflatedMessageDataSize : openwireMaxFrameSize * 2;
+   }
+
+   public OpenWireProtocolManager setOpenwireMaxInflatedMessageDataSize(int openwireMaxInflatedMessageDataSize) {
+      this.openwireMaxInflatedMessageDataSize = openwireMaxInflatedMessageDataSize;
       return this;
    }
 
@@ -345,8 +402,19 @@ public class OpenWireProtocolManager extends AbstractProtocolManager<Command, Op
 
    @Override
    public ConnectionEntry createConnectionEntry(Acceptor acceptorUsed, Connection connection) {
+      OpenWireFrameParser frameParser = null;
+
+      if (connection instanceof NettyConnection nettyConnection) {
+         final Channel channel = nettyConnection.getChannel();
+         final ChannelHandler handler = channel.pipeline().get(OpenWireFrameParser.PARSER_NAME);
+
+         if (handler instanceof OpenWireFrameParser parser) {
+            frameParser = parser;
+         }
+      }
+
       OpenWireFormat wf = (OpenWireFormat) wireFactory.createWireFormat();
-      OpenWireConnection owConn = new OpenWireConnection(connection, server, this, wf, server.getExecutorFactory().getExecutor(), getActorThreadshold(acceptorUsed));
+      OpenWireConnection owConn = new OpenWireConnection(connection, server, this, wf, server.getExecutorFactory().getExecutor(), frameParser, getActorThreadshold(acceptorUsed));
       owConn.sendHandshake();
 
       //first we setup ttl to -1
@@ -362,7 +430,7 @@ public class OpenWireProtocolManager extends AbstractProtocolManager<Command, Op
 
    @Override
    public void addChannelHandlers(ChannelPipeline pipeline) {
-      pipeline.addLast("large-frame-dealer", new OpenWireFrameParser(openwireMaxPacketChunkSize));
+      pipeline.addLast(OpenWireFrameParser.PARSER_NAME, new OpenWireFrameParser(openwireMaxPacketChunkSize, openwireInitialMaxFrameSize));
    }
 
    @Override

@@ -210,6 +210,7 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
    private final Set<SimpleString> knownDestinations = ConcurrentHashMap.newKeySet();
 
    private final AtomicBoolean disableTtl = new AtomicBoolean(false);
+   private final OpenWireFrameParser frameParser;
 
    private String validatedUser = null;
 
@@ -226,7 +227,7 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
                              OpenWireProtocolManager openWireProtocolManager,
                              OpenWireFormat wf,
                              Executor executor) {
-      this(connection, server, openWireProtocolManager, wf, executor, TransportConstants.DEFAULT_TCP_RECEIVEBUFFER_SIZE);
+      this(connection, server, openWireProtocolManager, wf, executor, null, TransportConstants.DEFAULT_TCP_RECEIVEBUFFER_SIZE);
    }
 
    public OpenWireConnection(Connection connection,
@@ -234,6 +235,7 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
                              OpenWireProtocolManager openWireProtocolManager,
                              OpenWireFormat wf,
                              Executor executor,
+                             OpenWireFrameParser frameParser,
                              int actorThresholdBytes) {
       super(connection, executor);
       this.server = server;
@@ -244,6 +246,7 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
       this.useKeepAlive = openWireProtocolManager.isUseKeepAlive();
       this.maxInactivityDuration = openWireProtocolManager.getMaxInactivityDuration();
       this.actorThresholdBytes = actorThresholdBytes;
+      this.frameParser = frameParser;
    }
 
    // SecurityAuth implementation
@@ -395,6 +398,7 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
                // that arrives before a connection info exchange triggers an error we should stop
                // the connection to prevent dangling sockets
                if (command instanceof ConnectionInfo || state == null) {
+                  disableAutoRead();
                   delayedStop(2000, cause.getMessage(), cause);
                }
             }
@@ -1239,10 +1243,15 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
             destroyed = false;
 
             protocolManager.addConnection(OpenWireConnection.this, info);
+
+            if (frameParser != null) {
+               frameParser.setMaxFrameSize(protocolManager.getOpenwireMaxFrameSize());
+            }
          } catch (Exception e) {
             Response resp = new ExceptionResponse(e);
             return resp;
          }
+
          if (info.isManageable() && protocolManager.isUpdateClusterClients()) {
             // send ConnectionCommand
             ConnectionControl command = protocolManager.newConnectionControl();
@@ -1252,8 +1261,8 @@ public class OpenWireConnection extends AbstractRemotingConnection implements Se
             }
             dispatchAsync(command);
          }
-         return null;
 
+         return null;
       }
 
       @Override

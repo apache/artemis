@@ -22,6 +22,7 @@ import javax.jms.TemporaryQueue;
 import javax.jms.TemporaryTopic;
 import javax.jms.Topic;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInput;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -38,9 +39,6 @@ import java.util.Set;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
-import java.util.zip.InflaterInputStream;
-import java.util.zip.InflaterOutputStream;
-
 import org.apache.activemq.ScheduledMessage;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.api.core.ActiveMQPropertyConversionException;
@@ -82,6 +80,8 @@ import org.fusesource.hawtbuf.UTF8Buffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.netty.handler.codec.DecoderException;
+
 import static org.apache.activemq.artemis.api.core.Message.HDR_INGRESS_TIMESTAMP;
 import static org.apache.activemq.command.ActiveMQDestination.QUEUE_TYPE;
 
@@ -96,6 +96,13 @@ public final class OpenWireMessageConverter {
    public static org.apache.activemq.artemis.api.core.Message inbound(final Message messageSend,
                                                                       final WireFormat marshaller,
                                                                       final CoreMessageObjectPools coreMessageObjectPools) throws Exception {
+      return inbound(messageSend, marshaller, coreMessageObjectPools, Integer.MAX_VALUE);
+   }
+
+   public static org.apache.activemq.artemis.api.core.Message inbound(final Message messageSend,
+                                                                      final WireFormat marshaller,
+                                                                      final CoreMessageObjectPools coreMessageObjectPools,
+                                                                      final int maxInflatedMessageDataSize) throws Exception {
 
       final CoreMessage coreMessage = new CoreMessage(-1, messageSend.getSize(), coreMessageObjectPools);
 
@@ -128,22 +135,22 @@ public final class OpenWireMessageConverter {
 
          switch (coreType) {
             case org.apache.activemq.artemis.api.core.Message.TEXT_TYPE:
-               writeTextType(contents, messageCompressed, body);
+               writeTextType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
             case org.apache.activemq.artemis.api.core.Message.MAP_TYPE:
-               writeMapType(contents, messageCompressed, body);
+               writeMapType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
             case org.apache.activemq.artemis.api.core.Message.OBJECT_TYPE:
-               writeObjectType(contents, messageCompressed, body);
+               writeObjectType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
             case org.apache.activemq.artemis.api.core.Message.STREAM_TYPE:
-               writeStreamType(contents, messageCompressed, body);
+               writeStreamType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
             case org.apache.activemq.artemis.api.core.Message.BYTES_TYPE:
-               writeBytesType(contents, messageCompressed, body);
+               writeBytesType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
             default:
-               writeDefaultType(contents, messageCompressed, body);
+               writeDefaultType(contents, messageCompressed, body, maxInflatedMessageDataSize);
                break;
          }
       }
@@ -227,10 +234,11 @@ public final class OpenWireMessageConverter {
 
    private static void writeTextType(final ByteSequence contents,
                                      final boolean messageCompressed,
-                                     final ActiveMQBuffer body) throws IOException {
+                                     final ActiveMQBuffer body,
+                                     final int maxInflatedMessageDataSize) throws IOException {
       InputStream tis = new ByteArrayInputStream(contents);
       if (messageCompressed) {
-         tis = MarshallingSupport.createInflaterInputStream(Integer.MAX_VALUE, tis);
+         tis = MarshallingSupport.createInflaterInputStream(maxInflatedMessageDataSize, tis);
       }
       DataInputStream tdataIn = new DataInputStream(tis);
       String text = MarshallingSupport.readUTF8(tdataIn);
@@ -240,10 +248,11 @@ public final class OpenWireMessageConverter {
 
    private static void writeMapType(final ByteSequence contents,
                                     final boolean messageCompressed,
-                                    final ActiveMQBuffer body) throws IOException {
+                                    final ActiveMQBuffer body,
+                                    final int maxInflatedMessageDataSize) throws IOException {
       InputStream mis = new ByteArrayInputStream(contents);
       if (messageCompressed) {
-         mis = MarshallingSupport.createInflaterInputStream(Integer.MAX_VALUE, mis);
+         mis = MarshallingSupport.createInflaterInputStream(maxInflatedMessageDataSize, mis);
       }
       DataInputStream mdataIn = new DataInputStream(mis);
       Map<String, Object> map = MarshallingSupport.unmarshalPrimitiveMap(mdataIn);
@@ -255,34 +264,33 @@ public final class OpenWireMessageConverter {
 
    private static void writeObjectType(ByteSequence contents,
                                        final boolean messageCompressed,
-                                       final ActiveMQBuffer body) throws IOException {
+                                       final ActiveMQBuffer body,
+                                       final int maxInflatedMessageDataSize) throws IOException {
       if (messageCompressed) {
-         contents = writeCompressedObjectType(contents);
+         contents = writeCompressedObjectType(contents, maxInflatedMessageDataSize);
       }
       body.writeInt(contents.length);
       body.writeBytes(contents.data, contents.offset, contents.length);
    }
 
-   private static ByteSequence writeCompressedObjectType(final ByteSequence contents) throws IOException {
-      try (InputStream ois = new InflaterInputStream(new ByteArrayInputStream(contents));
+   private static ByteSequence writeCompressedObjectType(final ByteSequence contents, final int maxInflatedMessageDataSize) throws IOException {
+      try (InputStream is = new ByteArrayInputStream(contents);
+           InputStream dis = MarshallingSupport.createInflaterInputStream(maxInflatedMessageDataSize, is);
            org.apache.activemq.util.ByteArrayOutputStream decompressed = new org.apache.activemq.util.ByteArrayOutputStream()) {
-         byte[] buf = new byte[1024];
-         int n = ois.read(buf);
-         while (n != -1) {
-            decompressed.write(buf, 0, n);
-            n = ois.read(buf);
-         }
-         //read done
+
+         dis.transferTo(decompressed);
+
          return decompressed.toByteSequence();
       }
    }
 
    private static void writeStreamType(final ByteSequence contents,
                                        final boolean messageCompressed,
-                                       final ActiveMQBuffer body) throws IOException {
+                                       final ActiveMQBuffer body,
+                                       final int maxInflatedMessageDataSize) throws IOException {
       InputStream sis = new ByteArrayInputStream(contents);
       if (messageCompressed) {
-         sis = MarshallingSupport.createInflaterInputStream(Integer.MAX_VALUE, sis);
+         sis = MarshallingSupport.createInflaterInputStream(maxInflatedMessageDataSize, sis);
       }
       DataInputStream sdis = new DataInputStream(sis);
       int stype = sdis.read();
@@ -298,9 +306,9 @@ public final class OpenWireMessageConverter {
                break;
             case MarshallingSupport.BYTE_ARRAY_TYPE:
                body.writeByte(DataConstants.BYTES);
-               int slen = sdis.readInt();
-               byte[] sbytes = new byte[slen];
-               sdis.read(sbytes);
+               final int slen = validateSizeEncoding(sdis, contents.getLength(), messageCompressed, maxInflatedMessageDataSize);
+               final byte[] sbytes = new byte[slen];
+               sdis.readFully(sbytes);
                body.writeInt(slen);
                body.writeBytes(sbytes);
                break;
@@ -338,8 +346,16 @@ public final class OpenWireMessageConverter {
                break;
             case MarshallingSupport.BIG_STRING_TYPE:
                body.writeByte(DataConstants.STRING);
-               String sbigString = MarshallingSupport.readUTF8(sdis);
-               body.writeNullableString(sbigString);
+
+               final int utf8Length = validateSizeEncoding(sdis, contents.getLength(), messageCompressed, maxInflatedMessageDataSize);
+               final byte[] utf8bytes = new byte[utf8Length];
+
+               sdis.readFully(utf8bytes);
+
+               try (DataInputStream dais = new DataInputStream(new java.io.ByteArrayInputStream(utf8bytes))) {
+                  body.writeNullableString(MarshallingSupport.readUTF8(sdis));
+               }
+
                break;
             case MarshallingSupport.NULL:
                body.writeByte(DataConstants.STRING);
@@ -354,25 +370,56 @@ public final class OpenWireMessageConverter {
       sdis.close();
    }
 
+   private static int validateSizeEncoding(DataInput input, int payloadSize, boolean compressed, int maxInflatedDataSize) throws IOException {
+      final int encodedSize = input.readInt();
+
+      if (encodedSize < 0) {
+         throw new DecoderException("Encoded data size cannot be negative");
+      }
+
+      if (!compressed && encodedSize > payloadSize) {
+         throw new DecoderException(String.format(
+            "Encoded data size[%d] cannot be greater than the transmitted bytes[%d",
+            encodedSize, payloadSize));
+      } else if (encodedSize > maxInflatedDataSize) {
+         throw new DecoderException(String.format(
+            "Encoded data size[%d] of compressed data cannot be greater than the max inflated data size[%d",
+            encodedSize, payloadSize));
+      }
+
+      return encodedSize;
+   }
+
    private static void writeBytesType(ByteSequence contents,
                                       final boolean messageCompressed,
-                                      final ActiveMQBuffer body) throws IOException {
+                                      final ActiveMQBuffer body,
+                                      final int maxInflatedMessageDataSize) throws IOException {
       if (messageCompressed) {
-         contents = writeCompressedBytesType(contents);
+         contents = writeCompressedBytesType(contents, maxInflatedMessageDataSize);
       }
+
       body.writeBytes(contents.data, contents.offset, contents.length);
    }
 
-   private static ByteSequence writeCompressedBytesType(final ByteSequence contents) throws IOException {
-      Inflater inflater = new Inflater();
-      try (org.apache.activemq.util.ByteArrayOutputStream decompressed = new org.apache.activemq.util.ByteArrayOutputStream()) {
-         int length = ByteSequenceData.readIntBig(contents);
-         contents.offset = 0;
-         byte[] data = Arrays.copyOfRange(contents.getData(), 4, contents.getLength());
+   private static ByteSequence writeCompressedBytesType(final ByteSequence contents, final int maxInflatedMessageDataSize) throws IOException {
+      final Inflater inflater = new Inflater();
 
-         inflater.setInput(data);
-         byte[] buffer = new byte[length];
-         int count = inflater.inflate(buffer);
+      try (org.apache.activemq.util.ByteArrayOutputStream decompressed = new org.apache.activemq.util.ByteArrayOutputStream()) {
+         final int length = ByteSequenceData.readIntBig(contents);
+
+         // verify the length of the buffer is not larger than maxInflatedDataSize before
+         // we use an inflater to expand the compressed message body.
+         MarshallingSupport.validateMaxInflatedDataSize(maxInflatedMessageDataSize, length);
+
+         inflater.setInput(contents.getData(), contents.getOffset(), contents.getLength() - contents.getOffset());
+
+         final byte[] buffer = new byte[length];
+         final int count = inflater.inflate(buffer);
+
+         if (count != length) {
+            throw new DecoderException("Indicated decompressed size does not match inflated result");
+         }
+
          decompressed.write(buffer, 0, count);
          return decompressed.toByteSequence();
       } catch (Exception e) {
@@ -384,20 +431,22 @@ public final class OpenWireMessageConverter {
 
    private static void writeDefaultType(ByteSequence contents,
                                         final boolean messageCompressed,
-                                        final ActiveMQBuffer body) throws IOException {
+                                        final ActiveMQBuffer body,
+                                        final int maxInflatedMessageDataSize) throws IOException {
       if (messageCompressed) {
-         contents = writeCompressedDefaultType(contents);
+         contents = writeCompressedDefaultType(contents, maxInflatedMessageDataSize);
       }
       body.writeBytes(contents.data, contents.offset, contents.length);
    }
 
-   private static ByteSequence writeCompressedDefaultType(final ByteSequence contents) throws IOException {
-      try (org.apache.activemq.util.ByteArrayOutputStream decompressed = new org.apache.activemq.util.ByteArrayOutputStream();
-           OutputStream os = new InflaterOutputStream(decompressed)) {
-         os.write(contents.data, contents.offset, contents.getLength());
+   private static ByteSequence writeCompressedDefaultType(final ByteSequence contents, final int maxInflatedMessageDataSize) throws IOException {
+      try (InputStream is = new ByteArrayInputStream(contents);
+           InputStream dis = MarshallingSupport.createInflaterInputStream(maxInflatedMessageDataSize, is);
+           org.apache.activemq.util.ByteArrayOutputStream decompressed = new org.apache.activemq.util.ByteArrayOutputStream()) {
+
+         dis.transferTo(decompressed);
+
          return decompressed.toByteSequence();
-      } catch (Exception e) {
-         throw new IOException(e);
       }
    }
 

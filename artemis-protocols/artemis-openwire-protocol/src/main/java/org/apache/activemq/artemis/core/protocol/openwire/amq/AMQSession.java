@@ -383,7 +383,9 @@ public class AMQSession implements SessionCallback {
          actualDestinationsCount = 1;
       }
 
-      final org.apache.activemq.artemis.api.core.Message originalCoreMsg = OpenWireMessageConverter.inbound(messageSend, protocolManagerWireFormat, coreMessageObjectPools);
+      final int maxInflatedMessageDataSize = protocolManager.getOpenwireMaxInflatedMessageDataSize();
+      final org.apache.activemq.artemis.api.core.Message originalCoreMsg =
+         OpenWireMessageConverter.inbound(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
 
       assert clientId.toString().equals(this.connection.getState().getInfo().getClientId()) : "Session cached clientId must be the same of the connection";
       originalCoreMsg.putStringProperty(MessageUtil.CONNECTION_ID_PROPERTY_NAME, clientId);
