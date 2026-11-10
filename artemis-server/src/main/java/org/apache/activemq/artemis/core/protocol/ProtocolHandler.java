@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelFutureListener;
-import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.ByteToMessageDecoder;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
@@ -92,8 +92,9 @@ public class ProtocolHandler {
       return protocolMap;
    }
 
-   public ChannelHandler getProtocolDecoder() {
-      return new ProtocolDecoder(true, false);
+   public void addAllHandlers(ChannelPipeline pipeline) {
+      pipeline.addLast(new HandshakeTimeoutHandler());
+      pipeline.addLast(new ProtocolDecoder(true, false));
    }
 
    public HttpKeepAliveRunnable getHttpKeepAliveRunnable() {
@@ -110,6 +111,79 @@ public class ProtocolHandler {
       return this.protocolMap.get(name);
    }
 
+   /**
+    * Bounds how long a connection may take to complete a protocol handshake. This timeout is connection scoped rather
+    * than owned by a {@link ProtocolDecoder}, because a single connection may be handled by several decoder instances
+    * and the timeout has to span all of them. The connection is unauthenticated until some protocol manager has
+    * accepted a handshake at which point {@link #handshakeComplete(ChannelPipeline)} cancels the timeout.
+    */
+   class HandshakeTimeoutHandler extends ChannelInboundHandlerAdapter {
+
+      private final int handshakeTimeout;
+
+      private ScheduledFuture<?> timeoutFuture;
+
+      HandshakeTimeoutHandler() {
+         this.handshakeTimeout = ConfigurationHelper.getIntProperty(TransportConstants.HANDSHAKE_TIMEOUT, TransportConstants.DEFAULT_HANDSHAKE_TIMEOUT, nettyAcceptor.getConfiguration());
+      }
+
+      /**
+       * Netty doesn't invoke {@link #channelActive} for a handler added to an already active channel, but it does
+       * invoke {@link #handlerAdded}.
+       */
+      @Override
+      public void handlerAdded(ChannelHandlerContext ctx) throws Exception {
+         if (ctx.channel().isActive()) {
+            scheduleHandshakeTimeout(ctx);
+         }
+      }
+
+      @Override
+      public void channelActive(ChannelHandlerContext ctx) throws Exception {
+         scheduleHandshakeTimeout(ctx);
+         super.channelActive(ctx);
+      }
+
+      @Override
+      public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+         cancel();
+         super.channelInactive(ctx);
+      }
+
+      @Override
+      public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
+         cancel();
+         super.handlerRemoved(ctx);
+      }
+
+      private void scheduleHandshakeTimeout(ChannelHandlerContext ctx) {
+         if (handshakeTimeout > 0 && timeoutFuture == null) {
+            timeoutFuture = scheduledThreadPool.schedule(() -> {
+               ActiveMQServerLogger.LOGGER.handshakeTimeout(handshakeTimeout, nettyAcceptor.getName(), ProxyProtocolUtil.getRemoteAddress(ctx.channel()));
+               ctx.channel().close();
+            }, handshakeTimeout, TimeUnit.SECONDS);
+         }
+      }
+
+      private void cancel() {
+         if (timeoutFuture != null) {
+            timeoutFuture.cancel(true);
+            timeoutFuture = null;
+         }
+      }
+   }
+
+   /**
+    * Releases the handshake-timeout for a connection that has completed a protocol handshake. Removing the handler
+    * cancels the deadline; connections that never get here are closed when it expires.
+    */
+   private static void handshakeComplete(ChannelPipeline pipeline) {
+      HandshakeTimeoutHandler handshakeTimeoutHandler = pipeline.get(HandshakeTimeoutHandler.class);
+      if (handshakeTimeoutHandler != null) {
+         pipeline.remove(handshakeTimeoutHandler);
+      }
+   }
+
    class ProtocolDecoder extends ByteToMessageDecoder {
 
       private static final String HTTP_HANDLER = "http-handler";
@@ -118,37 +192,16 @@ public class ProtocolHandler {
 
       private final boolean httpEnabled;
 
-      private ScheduledFuture<?> timeoutFuture;
-
-      private int handshakeTimeout;
-
       private NettySNIHostnameHandler nettySNIHostnameHandler;
 
       ProtocolDecoder(boolean http, boolean httpEnabled) {
          this.http = http;
          this.httpEnabled = httpEnabled;
-         this.handshakeTimeout = ConfigurationHelper.getIntProperty(TransportConstants.HANDSHAKE_TIMEOUT, TransportConstants.DEFAULT_HANDSHAKE_TIMEOUT, nettyAcceptor.getConfiguration());
       }
 
       @Override
       public void channelActive(ChannelHandlerContext ctx) throws Exception {
          nettySNIHostnameHandler = ctx.pipeline().get(NettySNIHostnameHandler.class);
-
-         if (handshakeTimeout > 0) {
-            timeoutFuture = scheduledThreadPool.schedule(() -> {
-               ActiveMQServerLogger.LOGGER.handshakeTimeout(handshakeTimeout, nettyAcceptor.getName(), ProxyProtocolUtil.getRemoteAddress(ctx.channel()));
-               ctx.channel().close();
-            }, handshakeTimeout, TimeUnit.SECONDS);
-         }
-      }
-
-      @Override
-      public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-         super.channelInactive(ctx);
-         if (handshakeTimeout > 0 && timeoutFuture != null) {
-            timeoutFuture.cancel(true);
-            timeoutFuture = null;
-         }
       }
 
       @Override
@@ -201,17 +254,14 @@ public class ProtocolHandler {
             return;
          }
 
-         if (handshakeTimeout > 0 && timeoutFuture != null) {
-            timeoutFuture.cancel(true);
-            timeoutFuture = null;
-         }
-
          if (HAProxyMessageEnforcer.isProxyProtocol(in)) {
             ActiveMQServerLogger.LOGGER.proxyProtocolViolation(SocketAddressUtil.toString(ctx.channel().remoteAddress()), nettyAcceptor.getName(), false, "used");
             ctx.channel().close();
          }
 
          if (http && isHttp(in)) {
+            // this will remove the current ProtocolDecoder instance and add a new one that supports HTTP so that
+            // even though we return here we will still eventually reach the end of decode()
             switchToHttp(ctx);
             return;
          }
@@ -256,6 +306,7 @@ public class ProtocolHandler {
          NettyServerConnection connection = channelHandler.createConnection(ctx, protocolToUse, httpEnabled);
          connection.setSNIHostname(nettySNIHostnameHandler != null ? nettySNIHostnameHandler.getHostname() : null);
          protocolManagerToUse.handshake(connection, new ChannelBufferWrapper(in));
+         handshakeComplete(pipeline);
          pipeline.remove(this);
 
          ctx.flush();
@@ -298,7 +349,7 @@ public class ProtocolHandler {
          }
          long httpResponseTime = ConfigurationHelper.getLongProperty(TransportConstants.HTTP_RESPONSE_TIME_PROP_NAME, TransportConstants.DEFAULT_HTTP_RESPONSE_TIME, nettyAcceptor.getConfiguration());
          HttpAcceptorHandler httpHandler = new HttpAcceptorHandler(httpKeepAliveRunnable, httpResponseTime, ctx.channel());
-         ctx.pipeline().addLast(HTTP_HANDLER, httpHandler);
+         p.addLast(HTTP_HANDLER, httpHandler);
          p.addLast(new ProtocolDecoder(false, true));
          p.remove(this);
       }

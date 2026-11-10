@@ -18,7 +18,11 @@ package org.apache.activemq.artemis.tests.unit.core.remoting.impl.netty;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -77,5 +81,39 @@ public class NettyHandshakeTimeoutTest extends ActiveMQTestBase {
 
       server.stop();
 
+   }
+
+   @Test
+   public void testHandshakeTimeoutBypassedAfterSwitchingToHttp() throws Exception {
+      int handshakeTimeout = 2;
+
+      Map<String, Object> params = new HashMap<>();
+      params.put(TransportConstants.HANDSHAKE_TIMEOUT, handshakeTimeout);
+      params.put(TransportConstants.HTTP_ENABLED_PROP_NAME, true);
+
+      conf = createDefaultInVMConfig().clearAcceptorConfigurations().addAcceptorConfiguration(new TransportConfiguration(NETTY_ACCEPTOR_FACTORY, params));
+      server = addServer(ActiveMQServers.newActiveMQServer(conf, false));
+      server.start();
+
+      try (Socket socket = new Socket("127.0.0.1", 61616)) {
+         socket.setSoTimeout(100);
+
+         // Exactly enough bytes (>= 8) for ProtocolHandler.ProtocolDecoder#decode to recognize the start of
+         // an HTTP request, but not a complete request. Nothing further is ever sent.
+         socket.getOutputStream().write("GET / HT".getBytes(StandardCharsets.US_ASCII));
+         socket.getOutputStream().flush();
+
+         Wait.assertTrue(() -> {
+            try {
+               return socket.getInputStream().read() == -1;
+            } catch (SocketTimeoutException e) {
+               return false;
+            } catch (IOException e) {
+               return true;
+            }
+         }, 5000, 100);
+      } finally {
+         server.stop();
+      }
    }
 }

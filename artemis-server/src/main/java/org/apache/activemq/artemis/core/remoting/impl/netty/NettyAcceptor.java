@@ -548,7 +548,7 @@ public class NettyAcceptor extends AbstractAcceptor {
                   throw e;
                }
             }
-            pipeline.addLast(protocolHandler.getProtocolDecoder());
+            protocolHandler.addAllHandlers(pipeline);
          }
 
          private Pair<String, Integer> getPeerInfo(Channel channel) {
@@ -651,7 +651,7 @@ public class NettyAcceptor extends AbstractAcceptor {
       if (paused || eventLoopGroup == null) {
          throw ActiveMQMessageBundle.BUNDLE.acceptorUnavailable();
       }
-      channel.pipeline().addLast(protocolHandler.getProtocolDecoder());
+      protocolHandler.addAllHandlers(channel.pipeline());
    }
 
    @Override
