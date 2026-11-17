@@ -433,9 +433,17 @@ public class MQTT5TestSupport extends ActiveMQTestBase {
    }
 
    protected static void connectSafely(MqttClient client) throws Exception {
+      connectSafely(client, null);
+   }
+
+   protected static void connectSafely(MqttClient client, MqttConnectionOptions options) throws Exception {
       Wait.waitFor(() -> {
          try {
-            client.connect();
+            if (options == null) {
+               client.connect();
+            } else {
+               client.connect(options);
+            }
             return true;
          } catch (MqttException e) {
             return false;

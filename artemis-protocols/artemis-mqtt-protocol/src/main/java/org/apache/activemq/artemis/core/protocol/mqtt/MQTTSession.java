@@ -97,7 +97,7 @@ public class MQTTSession {
       subscriptionManager = new MQTTSubscriptionManager(this);
       retainMessageManager = new MQTTRetainMessageManager(this);
 
-      // placeholder state until CONNECT is processed and the real state is installed via setSessionState()
+      // placeholder state until CONNECT is processed and the real state is attached
       state = new MQTTSessionState((String) null);
 
       logger.debug("MQTT session created: {}", id);
@@ -117,6 +117,8 @@ public class MQTTSession {
     * which is synchronized with MQTTConnectionManager.connect
     */
    void stop(boolean failure) throws Exception {
+      assert Thread.holdsLock(mqttConnectionManager) : "MQTT session may only be stopped while holding the lock on its connection manager";
+
       state.setFailed(failure);
 
       if (!stopped) {
@@ -129,8 +131,7 @@ public class MQTTSession {
             serverSession.close(failure);
          }
 
-         state.setAttached(false);
-         state.setDisconnectedTime(System.currentTimeMillis());
+         state.detach();
          state.clearTopicAliases();
          state.resetSendQuota();
          state.clearCoreDeliveryInfo();
@@ -141,16 +142,14 @@ public class MQTTSession {
                   // If the session expires the will message must be sent no matter the will delay
                   sendWillMessage();
                }
-               clean(false);
-               stateManager.removeSessionState(connection.getClientID());
+               stateManager.cleanUpAndUnregister(state);
             }
          } else {
             if (state.isWill() && failure) {
                sendWillMessage();
             }
             if (isClean() || state.getClientSessionExpiryInterval() == 0) {
-               clean(false);
-               stateManager.removeSessionState(connection.getClientID());
+               stateManager.cleanUpAndUnregister(state);
             }
          }
       }
@@ -234,9 +233,6 @@ public class MQTTSession {
 
    void setSessionState(MQTTSessionState state) {
       this.state = state;
-      this.state.setAttached(true);
-      this.state.setDisconnectedTime(0);
-      this.state.setSession(this);
    }
 
    MQTTRetainMessageManager getRetainMessageManager() {
