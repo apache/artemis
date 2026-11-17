@@ -141,7 +141,7 @@ public class CertificateAuthenticationSslTests extends MQTT5TestSupport {
       } else {
          // for some reason disconnectForcibly doesn't work in this case so we trick the broker into sending the LWT
          getSessionStates().get(willSenderId).setFailed(true);
-         getSessionStates().get(willSenderId).setAttached(false);
+         getSessionStates().get(willSenderId).detach();
       }
       assertTrue(latch.await(3, TimeUnit.SECONDS));
       willConsumer.disconnect();

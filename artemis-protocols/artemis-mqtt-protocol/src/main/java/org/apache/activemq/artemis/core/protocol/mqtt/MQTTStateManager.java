@@ -130,36 +130,55 @@ public class MQTTStateManager {
    }
 
    public void scanSessions() {
-      List<String> toRemove = new ArrayList<>();
+      List<MQTTSessionState> toRemove = new ArrayList<>();
       for (Map.Entry<String, MQTTSessionState> entry : sessionStates.entrySet()) {
          MQTTSessionState state = entry.getValue();
          logger.debug("Inspecting session: {}", state);
          int sessionExpiryInterval = state.getClientSessionExpiryInterval();
          if (!state.isAttached() && (sessionExpiryInterval == 0 || (sessionExpiryInterval > 0 && state.getDisconnectedTime() + (sessionExpiryInterval * 1000) < System.currentTimeMillis()))) {
-            toRemove.add(entry.getKey());
+            toRemove.add(state);
          }
          if (state.isWill() && !state.isAttached() && state.isFailed() && state.getWillDelayInterval() > 0 && state.getDisconnectedTime() + (state.getWillDelayInterval() * 1000) < System.currentTimeMillis()) {
             state.getSession().sendWillMessage();
          }
       }
 
-      for (String clientId : toRemove) {
+      for (MQTTSessionState state : toRemove) {
          try {
-            MQTTSessionState state = removeSessionState(clientId);
-            if (state != null) {
-               if (state.isWill() && !state.isAttached() && state.isFailed()) {
-                  state.getSession().sendWillMessage();
-               }
-               MQTTSession session = state.getSession();
-               if (session != null) {
-                  session.clean(false);
-               } else {
-                  cleanDurableStateManually(clientId, state.getSubscriptionItems());
-               }
-            }
+            cleanUpAndUnregister(state);
          } catch (Exception e) {
-            MQTTLogger.LOGGER.failedToRemoveSessionState(clientId, e);
+            MQTTLogger.LOGGER.failedToRemoveSessionState(state.getClientId(), e);
          }
+      }
+   }
+
+   /**
+    * Clean up the session attached to the given state and then unregister the state.
+    * <p>
+    * Holding the lock for both steps mitigates a race with a client reconnecting with the same client ID. See
+    * {@link MQTTSessionState#attach}.
+    *
+    * @param state the state to clean up and unregister
+    */
+   void cleanUpAndUnregister(MQTTSessionState state) throws Exception {
+      synchronized (state) {
+         // Bail out if the state is defunct (i.e. already cleaned up), if a client reconnected and reattached, or if
+         // this is the placeholder state a session carries until its CONNECT is fully processed.
+         if (state.isDefunct() || state.isAttached() || state.getClientId() == null) {
+            return;
+         }
+
+         MQTTSession session = state.getSession();
+         if (session != null) {
+            if (state.isWill() && state.isFailed()) {
+               session.sendWillMessage();
+            }
+            session.clean(false);
+         } else {
+            cleanDurableStateManually(state.getClientId(), state.getSubscriptionItems());
+         }
+
+         removeSessionState(state.getClientId(), state);
       }
    }
 
@@ -182,17 +201,56 @@ public class MQTTStateManager {
       server.getPostOffice().deleteDuplicateCache(PacketIdCache.getCacheName(server.getInternalNamingPrefix(), clientId, PacketIdCache.TYPE.PUBREC));
    }
 
-   public MQTTSessionState getSessionState(String clientId) throws Exception {
-      // [MQTT-3.1.2-4] Attach an existing session if one exists otherwise create a new one.
-      return sessionStates.computeIfAbsent(clientId, key -> {
-         logger.debug("Adding MQTT session state for: {}", key);
-         return new MQTTSessionState(key);
-      });
+   public record AttachResult(MQTTSessionState state, boolean sessionPresent) { }
+
+   /**
+    * Look up (creating one if necessary) the state for the specified client ID and attach the given session to it.
+    * <p>
+    * If {@link MQTTSessionState#attach} doesn't succeed the lookup starts over and the client gets a new state.
+    */
+   public AttachResult attachSession(String clientId, MQTTSession session) {
+      while (true) {
+         MQTTSessionState candidate = new MQTTSessionState(clientId);
+         MQTTSessionState state = sessionStates.computeIfAbsent(clientId, key -> candidate);
+         // [MQTT-3.1.2-4] the session is present if the state was already there, i.e. the candidate wasn't needed
+         boolean sessionPresent = state != candidate;
+         if (!sessionPresent) {
+            logger.debug("Adding MQTT session state for: {}", clientId);
+         }
+         if (state.attach(session)) {
+            return new AttachResult(state, sessionPresent);
+         }
+         // a concurrent cleanup unregistered the state before it could be attached, so start over with a new one
+      }
    }
 
-   public MQTTSessionState removeSessionState(String clientId) throws Exception {
+   /**
+    * Get the state for the specified client ID, but only if it already exists.
+    */
+   public MQTTSessionState getSessionStateIfExists(String clientId) {
+      return clientId != null ? sessionStates.get(clientId) : null;
+   }
+
+   /**
+    * Remove the state for the specified client ID, but only if it is still mapped to the given state.
+    * <p>
+    * This is the only way to remove an entry from {@link #sessionStates}, which is why marking it defunct here is
+    * enough to keep anything from attaching to a state which is no longer registered.
+    *
+    * @return {@code true} if the state was removed
+    */
+   public boolean removeSessionState(String clientId, MQTTSessionState state) {
+      assert Thread.holdsLock(state) : "MQTT session state may only be unregistered while holding the lock on it";
+      // the client ID is null for the placeholder state a session carries until its CONNECT is processed
+      if (clientId == null) {
+         return false;
+      }
       logger.debug("Removing MQTT session state for: {}", clientId);
-      return clientId != null ? sessionStates.remove(clientId) : null;
+      boolean removed = sessionStates.remove(clientId, state);
+      if (removed) {
+         state.markDefunct();
+      }
+      return removed;
    }
 
    public void removeDurableSubscriptionState(String clientId) throws Exception {
@@ -204,10 +262,6 @@ public class MQTTStateManager {
 
    public Map<String, MQTTSessionState> getSessionStates() {
       return Collections.unmodifiableMap(sessionStates);
-   }
-
-   public boolean sessionPresent(String clientId) {
-      return sessionStates.containsKey(clientId);
    }
 
    @Override

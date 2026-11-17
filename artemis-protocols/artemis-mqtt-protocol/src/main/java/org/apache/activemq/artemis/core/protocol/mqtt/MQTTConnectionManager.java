@@ -72,9 +72,9 @@ public class MQTTConnectionManager {
       boolean cleanStart = connect.variableHeader().isCleanSession();
 
       String clientId = session.getConnection().getClientID();
-      boolean sessionPresent = session.getStateManager().sessionPresent(clientId);
-      MQTTSessionState sessionState = session.getStateManager().getSessionState(clientId);
-      session.setSessionState(sessionState);
+      MQTTStateManager.AttachResult attachResult = session.getStateManager().attachSession(clientId, session);
+      MQTTSessionState sessionState = attachResult.state();
+      boolean sessionPresent = attachResult.sessionPresent();
       sessionState.setFailed(false);
       ServerSessionImpl serverSession = createServerSession(username, password, validatedUser);
       serverSession.start();

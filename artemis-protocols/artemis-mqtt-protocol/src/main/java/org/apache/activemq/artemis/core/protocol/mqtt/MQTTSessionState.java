@@ -48,7 +48,7 @@ public class MQTTSessionState {
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
-   private MQTTSession session;
+   private volatile MQTTSession session;
 
    private final String clientId;
 
@@ -68,9 +68,11 @@ public class MQTTSessionState {
     */
    protected PacketIdCache pubRecCache;
 
-   private boolean attached = false;
+   private volatile boolean attached = false;
 
-   private long disconnectedTime = 0;
+   private boolean defunct = false;
+
+   private volatile long disconnectedTime = 0;
 
    private PacketIdGenerator packetIdGenerator;
 
@@ -160,8 +162,41 @@ public class MQTTSessionState {
       return session;
    }
 
-   public void setSession(MQTTSession session) {
+   /**
+    * Attach the given session to this state.
+    * <p>
+    * Attaching is {@code synchronized} on {@code this} which makes it mutually exclusive with
+    * {@link MQTTStateManager#cleanUpAndUnregister}.
+    *
+    * @return {@code true} if attached; {@code false} if a cleanup has unregistered this state, in which case the caller
+    * must look the client ID up again and attach to the state it gets back
+    */
+   synchronized boolean attach(MQTTSession session) {
+      if (defunct) {
+         return false;
+      }
       this.session = session;
+      this.disconnectedTime = 0;
+      this.attached = true;
+      session.setSessionState(this);
+      return true;
+   }
+
+   public synchronized void detach() {
+      this.disconnectedTime = System.currentTimeMillis();
+      this.attached = false;
+   }
+
+   /**
+    * Mark this state as no longer registered with the {@link MQTTStateManager} so that nothing can attach to it. Only
+    * called while unregistering the state, which happens under this same lock.
+    */
+   synchronized void markDefunct() {
+      this.defunct = true;
+   }
+
+   synchronized boolean isDefunct() {
+      return defunct;
    }
 
    public synchronized void clear() throws Exception {
@@ -199,10 +234,6 @@ public class MQTTSessionState {
 
    public boolean isAttached() {
       return attached;
-   }
-
-   public void setAttached(boolean attached) {
-      this.attached = attached;
    }
 
    public Map<String, SubscriptionItem> getSubscriptionsPlusID() {
@@ -260,10 +291,6 @@ public class MQTTSessionState {
 
    public long getDisconnectedTime() {
       return disconnectedTime;
-   }
-
-   public void setDisconnectedTime(long disconnectedTime) {
-      this.disconnectedTime = disconnectedTime;
    }
 
    public int getClientSessionExpiryInterval() {

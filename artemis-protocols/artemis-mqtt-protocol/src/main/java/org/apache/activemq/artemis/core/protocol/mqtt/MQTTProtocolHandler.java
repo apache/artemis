@@ -545,7 +545,8 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       MQTTConnection existingConnection = protocolManager.getStateManager().getConnectedClient(clientID);
       if (existingConnection != null) {
          if (protocolManager.isAllowLinkStealing()) {
-            MQTTSession existingSession = protocolManager.getStateManager().getSessionState(clientID).getSession();
+            MQTTSessionState existingState = protocolManager.getStateManager().getSessionStateIfExists(clientID);
+            MQTTSession existingSession = existingState != null ? existingState.getSession() : null;
             if (existingSession != null) {
                if (existingSession.getVersion() == MQTTVersion.MQTT_5) {
                   existingSession.getProtocolHandler().sendDisconnect(MQTTReasonCodes.SESSION_TAKEN_OVER);
