@@ -186,11 +186,19 @@ public abstract class AbstractProducerCreditsImpl implements ClientProducerCredi
    }
 
    protected void requestCredits(final int credits) {
-      logger.debug("Request {} credits on address {}", credits, address);
+      registerCreditRequest(credits);
+      sendCreditRequest(credits);
+   }
+
+   protected void registerCreditRequest(final int credits) {
       synchronized (this) {
          pendingCredits += credits;
          arriving += credits;
       }
+   }
+
+   protected void sendCreditRequest(final int credits) {
+      logger.debug("Request {} credits on address {}", credits, address);
       session.sendProducerCreditsMessage(credits, address);
    }
 
