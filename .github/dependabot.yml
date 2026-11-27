@@ -23,6 +23,9 @@ updates:
       # Ignore all these until we move to JDK >= 21
       - dependency-name: 'com.puppycrawl.tools:*'
         versions: '>= 13'
+      # Karaf 4.5+ requires Java 21. The version used on JDK 21+ lives in the karaf-jdk21on profile and is bumped by hand.
+      - dependency-name: 'org.apache.karaf*:*'
+        versions: '>= 4.5'
 
       # Ignore all these until we move to Jakarta
       - dependency-name: 'org.springframework:*'

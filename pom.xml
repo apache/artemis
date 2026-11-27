@@ -92,6 +92,7 @@
       <activemq-artemis-native-version>2.0.0</activemq-artemis-native-version>
       <artemis-console-version>1.8.0</artemis-console-version>
       <karaf.version>4.4.13</karaf.version>
+      <karaf.javase>${maven.compiler.target}</karaf.javase>
       <pax.exam.version>4.14.0</pax.exam.version>
       <commons.config.version>2.15.1</commons.config.version>
       <commons.lang.version>3.22.0</commons.lang.version>
@@ -324,6 +325,17 @@
    </mailingLists>
 
    <profiles>
+      <!-- Karaf 4.5.0 requires Java 21, so JDK 17 builds stay on the 4.4.x baseline declared above. -->
+      <profile>
+         <id>karaf-jdk21on</id>
+         <activation>
+            <jdk>[21,)</jdk>
+         </activation>
+         <properties>
+            <karaf.version>4.5.0</karaf.version>
+            <karaf.javase>21</karaf.javase>
+         </properties>
+      </profile>
       <profile>
          <id>errorprone</id>
          <activation>

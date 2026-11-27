@@ -123,7 +123,7 @@
                         <descriptor>file:${project.build.directory}/classes/features.xml</descriptor>
                      </descriptors>
                      <distribution>org.apache.karaf.features:framework</distribution>
-                     <javase>${maven.compiler.target}</javase>
+                     <javase>${karaf.javase}</javase>
                      <framework>
                         <feature>framework</feature>
                      </framework>
