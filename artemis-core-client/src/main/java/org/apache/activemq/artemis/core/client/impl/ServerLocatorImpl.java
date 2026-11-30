@@ -1958,10 +1958,15 @@ public final class ServerLocatorImpl implements ServerLocatorInternal, Discovery
       }
    }
 
+   /**
+    * A locator is only closed once {@link #close()} or {@link #cleanup()} has been called. A {@code null} state means
+    * the locator has simply not been initialized yet (either it was never used or {@link initialize} failed), and
+    * such a locator is still perfectly usable, which is why {@link assertOpen} treats it as open too.
+    */
    @Override
    public boolean isClosed() {
       synchronized (stateGuard) {
-         return state != STATE.INITIALIZED;
+         return state == STATE.CLOSING || state == STATE.CLOSED;
       }
    }
 
