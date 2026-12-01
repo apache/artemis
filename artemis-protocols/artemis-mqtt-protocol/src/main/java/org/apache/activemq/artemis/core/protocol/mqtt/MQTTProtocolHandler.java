@@ -291,10 +291,8 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
          return;
       }
 
-      if (handleLinkStealing() == LinkStealingResult.NEW_LINK_DENIED) {
+      if (!claimClientId()) {
          return;
-      } else {
-         protocolManager.getStateManager().addConnectedClient(session.getConnection().getClientID(), session.getConnection());
       }
 
       if (connection.getTransportConnection().getRouter() == null || !protocolManager.getRoutingHandler().route(connection, session, validationData.getB() != null ? validationData.getB() : username)) {
@@ -537,44 +535,52 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
     *     disconnect the existing client
     *
     * However, this behavior is configurable via the "allowLinkStealing" acceptor URL property.
+    *
+    * @return {@code true} if this connection now holds the client ID, whether it was free or had to be stolen;
+    * {@code false} if the incoming connection was denied because another one already holds it
     */
-   private LinkStealingResult handleLinkStealing() throws Exception {
+   private boolean claimClientId() throws Exception {
       final String clientID = session.getConnection().getClientID();
-      LinkStealingResult result;
+      final MQTTStateManager stateManager = protocolManager.getStateManager();
 
-      MQTTConnection existingConnection = protocolManager.getStateManager().getConnectedClient(clientID);
-      if (existingConnection != null) {
-         if (protocolManager.isAllowLinkStealing()) {
-            MQTTSessionState existingState = protocolManager.getStateManager().getSessionStateIfExists(clientID);
-            MQTTSession existingSession = existingState != null ? existingState.getSession() : null;
-            if (existingSession != null) {
-               if (existingSession.getVersion() == MQTTVersion.MQTT_5) {
-                  existingSession.getProtocolHandler().sendDisconnect(MQTTReasonCodes.SESSION_TAKEN_OVER);
-               }
-               existingSession.getConnectionManager().disconnect(false);
-            } else {
-               existingConnection.disconnect(false);
-            }
-            logger.debug("Existing MQTT session from {} closed due to incoming session from {} with the same client ID: {}", existingConnection.getRemoteAddress(), connection.getRemoteAddress(), session.getConnection().getClientID());
-            result = LinkStealingResult.EXISTING_LINK_STOLEN;
-         } else {
+      MQTTConnection existingConnection;
+
+      // loop until the client ID has been claimed or stolen
+      while ((existingConnection = stateManager.claimClientId(clientID, connection)) != null) {
+         if (!protocolManager.isAllowLinkStealing()) {
             if (session.getVersion() == MQTTVersion.MQTT_5) {
                sendDisconnect(MQTTReasonCodes.UNSPECIFIED_ERROR);
             }
-            logger.debug("Incoming MQTT session from {} closed due to existing session from {} with the same client ID: {}", connection.getRemoteAddress(), existingConnection.getRemoteAddress(), session.getConnection().getClientID());
+            logger.debug("Incoming MQTT session from {} closed due to existing session from {} with the same client ID: {}", connection.getRemoteAddress(), existingConnection.getRemoteAddress(), clientID);
             /*
              * Stopping the session here prevents the connection failure listener from inadvertently removing the
              * existing session once the connection is disconnected.
              */
             session.setStopped(true);
             connection.disconnect(false);
-            result = LinkStealingResult.NEW_LINK_DENIED;
+            return false;
          }
-      } else {
-         result = LinkStealingResult.NO_ACTION;
+
+         // the connection may not have attached to its state yet, so take the session from it directly
+         MQTTSession existingSession = existingConnection.getSession();
+         if (existingSession != null) {
+            if (existingSession.getVersion() == MQTTVersion.MQTT_5) {
+               existingSession.getProtocolHandler().sendDisconnect(MQTTReasonCodes.SESSION_TAKEN_OVER);
+            }
+            existingSession.getConnectionManager().disconnect(false);
+         } else {
+            existingConnection.disconnect(false);
+         }
+         logger.debug("Existing MQTT session from {} closed due to incoming session from {} with the same client ID: {}", existingConnection.getRemoteAddress(), connection.getRemoteAddress(), clientID);
+
+         if (stateManager.takeOverClientId(clientID, existingConnection, connection)) {
+            break;
+         } else {
+            logger.debug("Client ID {} was no longer held by {} once it had been stolen for {}", clientID, existingConnection.getRemoteAddress(), connection.getRemoteAddress());
+         }
       }
 
-      return result;
+      return true;
    }
 
    private Pair<Boolean, String> validateUser(String username, String password) throws Exception {
@@ -620,9 +626,5 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       }
       disconnect();
       return false;
-   }
-
-   private enum LinkStealingResult {
-      EXISTING_LINK_STOLEN, NEW_LINK_DENIED, NO_ACTION;
    }
 }
