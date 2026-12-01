@@ -1500,4 +1500,77 @@ public class MQTT5Test extends MQTT5TestSupport {
       reconnected.disconnect();
       reconnected.close();
    }
+   /**
+    * Two CONNECTs using the same client ID must not both be able to claim it. If they can then they attach to the same
+    * session state, and when the loser's connection goes away its clean-up deletes the subscription queues of the
+    * connection which took the client ID over.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testConcurrentConnectsWithSameClientId() throws Exception {
+      final String CLIENT_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = getTopicName();
+      final int connectorsPerRound = 4;
+      final int rounds = 4;
+
+      MqttClient publisher = createPahoClient(RandomUtil.randomUUIDString());
+      publisher.connect();
+
+      MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
+         .cleanStart(false)
+         .sessionExpiryInterval(300L)
+         // keep a connect which loses the race from stalling this test for Paho's default timeout
+         .connectionTimeout(5)
+         .build();
+
+      for (int round = 0; round < rounds; round++) {
+         final CountDownLatch startLine = new CountDownLatch(1);
+         final List<MqttClient> clients = new ArrayList<>();
+         final List<Thread> threads = new ArrayList<>();
+
+         for (int i = 0; i < connectorsPerRound; i++) {
+            final MqttClient client = createPahoClient(CLIENT_ID);
+            clients.add(client);
+            Thread thread = new Thread(() -> {
+               try {
+                  startLine.await();
+                  client.connect(options);
+               } catch (Exception e) {
+                  // losing the client ID to another connection is a legitimate outcome here
+               }
+            });
+            threads.add(thread);
+            thread.start();
+         }
+
+         startLine.countDown();
+         for (Thread thread : threads) {
+            thread.join(TimeUnit.SECONDS.toMillis(DEFAULT_TIMEOUT_SEC));
+         }
+
+         // exactly one connection may be left holding the client ID
+         Wait.assertTrue(() -> clients.stream().filter(MqttClient::isConnected).count() == 1, 5000, 50);
+         MqttClient survivor = clients.stream().filter(MqttClient::isConnected).findFirst().orElseThrow();
+
+         /*
+          * The surviving connection must still be able to subscribe and receive, i.e. no connection which lost the
+          * client ID took its subscription queue with it on the way out.
+          */
+         CountDownLatch received = new CountDownLatch(1);
+         survivor.setCallback(new LatchedMqttCallback(received));
+         survivor.subscribe(TOPIC, AT_LEAST_ONCE);
+         MqttMessage message = new MqttMessage(RandomUtil.randomBytes(32));
+         message.setQos(AT_LEAST_ONCE);
+         publisher.publish(TOPIC, message);
+         assertTrue(received.await(DEFAULT_TIMEOUT_SEC, TimeUnit.SECONDS), "the surviving client received no message in round " + round);
+
+         survivor.disconnect();
+         for (MqttClient client : clients) {
+            client.close(true);
+         }
+      }
+
+      publisher.disconnect();
+      publisher.close();
+   }
 }

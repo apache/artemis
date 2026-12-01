@@ -335,11 +335,21 @@ public class MQTTStateManager {
    }
 
    /**
-    * {@return the {@code MQTTConnection} that the added connection replaced or null if there was no previous entry for
-    * the {@code clientId}}
+    * Claim the client ID for the given connection, but only if no other connection has already claimed it.
+    *
+    * @return {@code null} if the client ID was successfully claimed, otherwise the connection which already claimed it
     */
-   public MQTTConnection addConnectedClient(String clientId, MQTTConnection connection) {
-      return connectedClients.put(clientId, connection);
+   public MQTTConnection claimClientId(String clientId, MQTTConnection connection) {
+      return connectedClients.putIfAbsent(clientId, connection);
+   }
+
+   /**
+    * Take the client ID over from the connection it was stolen from, but only if that connection still holds it.
+    *
+    * @return {@code true} if the client ID was taken over
+    */
+   public boolean takeOverClientId(String clientId, MQTTConnection stolenFrom, MQTTConnection connection) {
+      return connectedClients.replace(clientId, stolenFrom, connection);
    }
 
    public MQTTConnection getConnectedClient(String clientId) {

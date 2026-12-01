@@ -88,6 +88,7 @@ public class MQTTSession {
       this.stateManager = protocolManager.getStateManager();
       this.wildcardConfiguration = wildcardConfiguration;
       this.connection = connection;
+      connection.setSession(this);
       this.inboundContext = protocolHandler.getServer().newOperationContext();
       this.outboundContext = protocolHandler.getServer().newOperationContext();
 

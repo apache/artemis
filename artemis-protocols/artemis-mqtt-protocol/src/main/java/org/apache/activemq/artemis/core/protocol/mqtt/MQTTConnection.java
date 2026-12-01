@@ -40,9 +40,19 @@ public class MQTTConnection extends AbstractRemotingConnection {
 
    private boolean clientIdAssignedByBroker = false;
 
+   private volatile MQTTSession session;
+
    public MQTTConnection(Connection transportConnection) {
       super(transportConnection, null);
       this.destroyed = false;
+   }
+
+   public MQTTSession getSession() {
+      return session;
+   }
+
+   void setSession(MQTTSession session) {
+      this.session = session;
    }
 
    @Override
