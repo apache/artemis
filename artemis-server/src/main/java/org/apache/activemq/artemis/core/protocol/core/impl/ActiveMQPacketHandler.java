@@ -216,8 +216,14 @@ public class ActiveMQPacketHandler implements ChannelHandler {
          channel.setHandler(handler);
          sessionCallback.setSessionHandler(handler);
 
-         // TODO - where is this removed?
+         // removed by CoreSessionCallback#closed() when the session is closed
          protocolManager.addSessionHandler(request.getName(), handler);
+
+         if (connection.isDestroyed() || session.isClosed()) {
+            session.close(true);
+            protocolManager.removeHandler(request.getName());
+            handler.closeExecutors();
+         }
 
          response = new CreateSessionResponseMessage(server.getVersion().getIncrementingVersion());
       } catch (ActiveMQClusterSecurityException | ActiveMQSecurityException e) {
