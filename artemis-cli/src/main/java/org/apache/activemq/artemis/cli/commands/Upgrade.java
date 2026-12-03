@@ -246,6 +246,33 @@ public class Upgrade extends InstallAbstract {
       //we remove the unwanted wars after updating them above just in case we are upgrading from an older version where the format was different
       removeWars(context, bootstrapXml);
 
+      if (IS_LINUX) {
+         final File systemdService = new File(etcFolder, Create.ETC_ARTEMIS_SERVICE_SYSTEMD);
+         if (systemdService.exists()) {
+            final File systemdServiceTmp = new File(tmp, Create.ETC_ARTEMIS_SERVICE_SYSTEMD);
+            final File systemdServiceBkp = new File(etcBkp, Create.ETC_ARTEMIS_SERVICE_SYSTEMD);
+
+            writeSystemdService(systemdServiceTmp, false);
+            upgrade(context, systemdServiceTmp, systemdService, systemdServiceBkp);
+         } else {
+            context.out.println("Creating " + systemdService);
+            writeSystemdService(systemdService, false);
+            printSystemdServiceInstructions(context, systemdService);
+         }
+
+         final File systemdLog4j2Config = new File(etcFolder, Create.ETC_LOG4J2_SYSTEMD_PROPERTIES);
+         if (systemdLog4j2Config.exists()) {
+            final File systemdLog4j2ConfigTmp = new File(tmp, Create.ETC_LOG4J2_SYSTEMD_PROPERTIES);
+            final File systemdLog4j2ConfigBkp = new File(etcBkp, Create.ETC_LOG4J2_SYSTEMD_PROPERTIES);
+
+            write("etc/" + Create.ETC_LOG4J2_SYSTEMD_PROPERTIES, systemdLog4j2ConfigTmp, null, true, false);
+            upgrade(context, systemdLog4j2ConfigTmp, systemdLog4j2Config, systemdLog4j2ConfigBkp);
+         } else {
+            context.out.println("Creating " + systemdLog4j2Config);
+            write("etc/" + Create.ETC_LOG4J2_SYSTEMD_PROPERTIES, systemdLog4j2Config, null, true, false);
+         }
+      }
+
       upgradeLogging(context, etcFolder, etcBkp);
 
       context.out.println();
