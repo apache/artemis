@@ -74,4 +74,7 @@ public interface ActiveMQJMSBridgeLogger {
 
    @LogMessage(id = 344002, value = "Failed to start JMS Bridge {}.  QoS Mode: {} requires a Transaction Manager, none found", level = LogMessage.Level.ERROR)
    void jmsBridgeTransactionManagerMissing(String bridgeName, QualityOfServiceMode qosMode);
+
+   @LogMessage(id = 344003, value = "JMS bridge {} skipping property {} which it failed to set: {}", level = LogMessage.Level.WARN)
+   void skippingProperty(String bridgeName, String propertyName, String exceptionMessage);
 }
