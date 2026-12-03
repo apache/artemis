@@ -25,39 +25,51 @@ import org.apache.activemq.artemis.utils.actors.Actor;
 
 public class SendAcknowledgementHandlerWrapper implements SendAcknowledgementHandler {
 
+   /**
+    * A single callback to hand off to {@link #messageActor}. A {@code null} {@link #exception} means the send was
+    * acknowledged, otherwise it failed.
+    */
+   private record Callback(Message message, Exception exception) { }
+
    private SendAcknowledgementHandler wrapped;
 
-
-
-   private final Actor<Message> messageActor;
+   private final Actor<Callback> messageActor;
 
    public SendAcknowledgementHandlerWrapper(SendAcknowledgementHandler wrapped, Executor executor) {
       this.wrapped = wrapped;
-      messageActor = new Actor<>(executor, wrapped::sendAcknowledged);
+      messageActor = new Actor<>(executor, this::onCallback);
    }
 
-
-   @Override
-   public void sendAcknowledged(Message message) {
-      ICoreMessage msg = message.toCore();
-
-      // It is possible that a SendAcknowledgementHandler might be called twice due to subsequent
-      // packet confirmations on the same connection. Using this boolean avoids that possibility.
-      if (!msg.isConfirmed()) {
-         try {
-            messageActor.act(message);
-         } finally {
-            msg.setConfirmed(true);
-         }
+   private void onCallback(Callback callback) {
+      if (callback.exception() == null) {
+         wrapped.sendAcknowledged(callback.message());
+      } else {
+         wrapped.sendFailed(callback.message(), callback.exception());
       }
    }
 
    @Override
+   public void sendAcknowledged(Message message) {
+      act(message, null);
+   }
+
+   @Override
    public void sendFailed(Message message, Exception e) {
+      act(message, e);
+   }
+
+   /**
+    * Both callbacks are dispatched through the same {@link Actor} so that neither ever runs on the Netty event loop
+    * which delivered the response. Running them inline there risks deadlocking the event loop.
+    */
+   private void act(Message message, Exception e) {
       ICoreMessage msg = message.toCore();
+
+      // It is possible that a SendAcknowledgementHandler might be called twice due to subsequent
+      // packet confirmations on the same connection. Using this flag avoids that possibility.
       if (!msg.isConfirmed()) {
          try {
-            wrapped.sendFailed(message, e);
+            messageActor.act(new Callback(message, e));
          } finally {
             msg.setConfirmed(true);
          }
