@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.activemq.artemis.api.core.JsonUtil;
 import org.apache.activemq.artemis.json.JsonObject;
@@ -161,6 +162,38 @@ public class ViewTest {
       }
       for (List<Object> result : descending) {
          assertSorted(result, list.size(), nulls, false);
+      }
+   }
+
+   @Test
+   public void testSortFailureReturnsUnsortedValues() {
+      /*
+       * Sorting these 64 values takes 309 comparisons, the last ones merge the two sorted runs of 32. Failing in the
+       * middle of that merge leaves elements duplicated or missing in the list being sorted.
+       */
+      int failAt = 270;
+      AtomicInteger comparisons = new AtomicInteger();
+      List<FailingComparable> list = new ArrayList<>();
+      for (int i = 0; i < SORT_TEST_SIZE; i++) {
+         list.add(new FailingComparable(i, comparisons, failAt));
+      }
+      // fixed seed, so the failing comparison always happens at the same point of the sort
+      Collections.shuffle(list, new Random(11));
+
+      List<FailingComparable> result = createIdentityView(list).getPagedResult(-1, -1);
+
+      assertEquals(failAt, comparisons.get(), "sort didn't fail");
+      assertEquals(list, result);
+   }
+
+   // throws on the failAt-th comparison made with any value sharing the same counter
+   private record FailingComparable(int value, AtomicInteger comparisons, int failAt) implements Comparable<FailingComparable> {
+      @Override
+      public int compareTo(FailingComparable other) {
+         if (comparisons.incrementAndGet() == failAt) {
+            throw new IllegalStateException("compareTo failed");
+         }
+         return Integer.compare(value, other.value);
       }
    }
 
