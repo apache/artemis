@@ -143,6 +143,29 @@ public final class DiscoveryGroup implements ActiveMQComponent {
 
    @Override
    public void stop() {
+      // always join, honoring Thread.join(stoppingTimeout) semantics (0 means wait forever)
+      stopInternal(true, stoppingTimeout);
+   }
+
+   /**
+    * Stops this discovery group, waiting at most {@code joinTimeout} ms for the discovery thread to exit.
+    * <p>
+    * Unlike {@link #stop()}, a {@code joinTimeout <= 0} means <em>do not wait at all</em>. This is intended for
+    * reconnect-retry paths that must not block on every failed attempt.
+    * <p>
+    * <strong>Warning:</strong> when the join is skipped (or times out) this method may return while the previous
+    * discovery thread is still alive, even though {@link #isStarted()} already reports {@code false}. Calling
+    * {@link #start()} on the same instance afterwards could therefore run two discovery threads concurrently against
+    * internal state that is not thread-safe. Callers that skip the join should discard this instance and create a new
+    * {@code DiscoveryGroup} rather than restarting it.
+    *
+    * @param joinTimeout max ms to wait for the discovery thread; {@code <= 0} means do not wait
+    */
+   public void stop(long joinTimeout) {
+      stopInternal(joinTimeout > 0, joinTimeout);
+   }
+
+   private void stopInternal(boolean join, long joinTimeout) {
 
       if (logger.isDebugEnabled()) {
          logger.debug("Stopping discovery. There's an exception just as a trace where it happened", new Exception("trace"));
@@ -169,9 +192,11 @@ public final class DiscoveryGroup implements ActiveMQComponent {
       try {
          if (thread != null) {
             thread.interrupt();
-            thread.join(stoppingTimeout);
-            if (thread.isAlive()) {
-               ActiveMQClientLogger.LOGGER.timedOutStoppingDiscovery();
+            if (join) {
+               thread.join(joinTimeout);
+               if (thread.isAlive()) {
+                  ActiveMQClientLogger.LOGGER.timedOutStoppingDiscovery();
+               }
             }
          }
       } catch (InterruptedException e) {
