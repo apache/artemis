@@ -197,6 +197,10 @@ A durable message is not acknowledged to the sending client until it has been wr
 The same applies to other durable journal operations (e.g. transaction commits).
 This guarantees that any durable data acknowledged to a client is already present on both the primary and the backup, and will therefore survive a failover.
 
+With a pluggable lock manager this also holds when the primary loses its backup.
+Durable operations the backup has not confirmed are not acknowledged to clients until the primary has confirmed that it still holds its lock and has advanced the xref:activation-tools.adoc[activation sequence], so that the lost backup can no longer activate with its data.
+If the primary cannot do that, e.g. because the backup has already activated, it stops without acknowledging those operations.
+
 Note that upon start-up the backup server will first need to synchronize all existing data from the primary server before becoming capable of replacing the primary server should it fail.
 Therefore, unlike when using shared storage, a backup will not be _fully operational_ until after it finishes synchronizing the data with its primary server.
 The time it takes for this to happen depends on the amount of data to be synchronized and the connection speed.
