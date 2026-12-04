@@ -23,7 +23,9 @@ import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -90,6 +92,12 @@ import static org.junit.jupiter.api.Assertions.fail;
 public class MQTT5Test extends MQTT5TestSupport {
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
+
+   private static final long CLIENT_TIME_TO_WAIT_MS = TimeUnit.SECONDS.toMillis(10);
+
+   // comfortably inside DEFAULT_TIMEOUT_SEC so these assertions report the problem before JUnit times the test out
+   private static final long CLIENT_COMPLETION_TIMEOUT_SEC = DEFAULT_TIMEOUT_SEC / 2;
+   private static final long MESSAGE_TIMEOUT_SEC = DEFAULT_TIMEOUT_SEC / 4;
 
    @Test
    @Timeout(DEFAULT_TIMEOUT_SEC)
@@ -1209,14 +1217,17 @@ public class MQTT5Test extends MQTT5TestSupport {
       ExecutorService executorService = Executors.newFixedThreadPool(clientCount);
       runAfter(executorService::shutdownNow);
       CountDownLatch latch = new CountDownLatch(clientCount);
+      Set<String> unfinished = ConcurrentHashMap.newKeySet();
 
       for (int c = 0; c < clientCount; c++) {
          final String clientId = "client-" + c;
          final int clientIndex = c;
+         unfinished.add(clientId);
          executorService.submit(() -> {
             MqttClient client = null;
             try {
                client = createPahoClient(clientId);
+               client.setTimeToWait(CLIENT_TIME_TO_WAIT_MS);
                MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
                   .cleanStart(cleanStart)
                   .sessionExpiryInterval(sessionExpiryInterval)
@@ -1245,13 +1256,14 @@ public class MQTT5Test extends MQTT5TestSupport {
                      // ignore
                   }
                }
+               unfinished.remove(clientId);
                latch.countDown();
             }
          });
       }
 
-      latch.await();
-      assertFalse(failed.get());
+      assertTrue(latch.await(CLIENT_COMPLETION_TIMEOUT_SEC, TimeUnit.SECONDS), "these clients never finished: " + unfinished);
+      assertFalse(failed.get(), "at least one client failed; see the logged errors");
    }
 
    @Test
@@ -1514,12 +1526,12 @@ public class MQTT5Test extends MQTT5TestSupport {
       final int rounds = 4;
 
       MqttClient publisher = createPahoClient(RandomUtil.randomUUIDString());
+      publisher.setTimeToWait(CLIENT_TIME_TO_WAIT_MS);
       publisher.connect();
 
       MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
          .cleanStart(false)
          .sessionExpiryInterval(300L)
-         // keep a connect which loses the race from stalling this test for Paho's default timeout
          .connectionTimeout(5)
          .build();
 
@@ -1530,6 +1542,7 @@ public class MQTT5Test extends MQTT5TestSupport {
 
          for (int i = 0; i < connectorsPerRound; i++) {
             final MqttClient client = createPahoClient(CLIENT_ID);
+            client.setTimeToWait(CLIENT_TIME_TO_WAIT_MS);
             clients.add(client);
             Thread thread = new Thread(() -> {
                try {
@@ -1545,7 +1558,8 @@ public class MQTT5Test extends MQTT5TestSupport {
 
          startLine.countDown();
          for (Thread thread : threads) {
-            thread.join(TimeUnit.SECONDS.toMillis(DEFAULT_TIMEOUT_SEC));
+            thread.join(TimeUnit.SECONDS.toMillis(CLIENT_COMPLETION_TIMEOUT_SEC));
+            assertFalse(thread.isAlive(), "a connector never returned from connect() in round " + round);
          }
 
          // exactly one connection may be left holding the client ID
@@ -1562,7 +1576,7 @@ public class MQTT5Test extends MQTT5TestSupport {
          MqttMessage message = new MqttMessage(RandomUtil.randomBytes(32));
          message.setQos(AT_LEAST_ONCE);
          publisher.publish(TOPIC, message);
-         assertTrue(received.await(DEFAULT_TIMEOUT_SEC, TimeUnit.SECONDS), "the surviving client received no message in round " + round);
+         assertTrue(received.await(MESSAGE_TIMEOUT_SEC, TimeUnit.SECONDS), "the surviving client received no message in round " + round);
 
          survivor.disconnect();
          for (MqttClient client : clients) {
