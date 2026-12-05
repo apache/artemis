@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-import io.netty.util.collection.LongObjectHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.activemq.artemis.core.filter.Filter;
 import org.apache.activemq.artemis.core.paging.PagedMessage;
 import org.apache.activemq.artemis.core.paging.PagingStore;
@@ -388,7 +389,7 @@ public class PageCursorProviderImpl implements PageCursorProvider {
                           long firstPage) {
 
       final long currentPageId = pagingStore.getCurrentWritingPage();
-      LongObjectHashMap<AtomicInteger> counts = new LongObjectHashMap<>();
+      Map<Long, AtomicInteger> counts = new HashMap<>();
 
       int subscriptions = cursorList.size();
 

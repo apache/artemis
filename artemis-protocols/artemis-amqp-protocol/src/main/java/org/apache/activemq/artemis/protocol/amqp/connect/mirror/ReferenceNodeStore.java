@@ -19,7 +19,6 @@ package org.apache.activemq.artemis.protocol.amqp.connect.mirror;
 import java.util.HashMap;
 import java.util.Map;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.core.server.MessageReference;
 import org.apache.activemq.artemis.protocol.amqp.logger.ActiveMQAMQPProtocolLogger;
@@ -35,12 +34,12 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
    }
 
    // This is where the messages are stored by server id...
-   Map<String, LongObjectHashMap<LinkedListImpl.Node<MessageReference>>> lists;
+   Map<String, Map<Long, LinkedListImpl.Node<MessageReference>>> lists;
 
    String name;
 
    String lruListID;
-   LongObjectHashMap<LinkedListImpl.Node<MessageReference>> lruMap;
+   Map<Long, LinkedListImpl.Node<MessageReference>> lruMap;
 
    @Override
    public String toString() {
@@ -66,7 +65,7 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
    }
 
    private void storeNode(String serverID, long id, LinkedListImpl.Node<MessageReference> node) {
-      LongObjectHashMap<LinkedListImpl.Node<MessageReference>> nodesMap = getMap(serverID);
+      Map<Long, LinkedListImpl.Node<MessageReference>> nodesMap = getMap(serverID);
       if (nodesMap != null) {
          synchronized (nodesMap) {
             LinkedListImpl.Node<MessageReference> previousNode = nodesMap.put(id, node);
@@ -81,7 +80,7 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
    public void removeNode(MessageReference element, LinkedListImpl.Node<MessageReference> node) {
       long id = getID(element);
       String serverID = getServerID(element);
-      LongObjectHashMap<LinkedListImpl.Node<MessageReference>> nodeMap = getMap(serverID);
+      Map<Long, LinkedListImpl.Node<MessageReference>> nodeMap = getMap(serverID);
       if (nodeMap != null) {
          synchronized (nodeMap) {
             nodeMap.remove(id);
@@ -91,7 +90,7 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
 
    @Override
    public LinkedListImpl.Node<MessageReference> getNode(String serverID, long id) {
-      LongObjectHashMap<LinkedListImpl.Node<MessageReference>> nodeMap = getMap(serverID);
+      Map<Long, LinkedListImpl.Node<MessageReference>> nodeMap = getMap(serverID);
 
       assert nodeMap != null;
 
@@ -103,7 +102,7 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
    /**
     * notice getMap should always return an instance. It should never return null.
     */
-   private synchronized LongObjectHashMap<LinkedListImpl.Node<MessageReference>> getMap(String serverID) {
+   private synchronized Map<Long, LinkedListImpl.Node<MessageReference>> getMap(String serverID) {
       if (serverID == null) {
          serverID = idSupplier.getDefaultNodeID();
       }
@@ -115,9 +114,9 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
       if (lists == null) {
          lists = new HashMap<>();
       }
-      LongObjectHashMap<LinkedListImpl.Node<MessageReference>> theList = lists.get(serverID);
+      Map<Long, LinkedListImpl.Node<MessageReference>> theList = lists.get(serverID);
       if (theList == null) {
-         theList = new LongObjectHashMap<>();
+         theList = new HashMap<>();
          lists.put(serverID, theList);
       }
 
@@ -150,7 +149,7 @@ public class ReferenceNodeStore implements NodeStore<MessageReference> {
    @Override
    public int size() {
       int size = 0;
-      for (LongObjectHashMap mapValue : lists.values()) {
+      for (Map<Long, LinkedListImpl.Node<MessageReference>> mapValue : lists.values()) {
          size += mapValue.size();
       }
       return size;
