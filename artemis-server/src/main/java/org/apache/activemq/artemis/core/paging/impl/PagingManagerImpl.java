@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiConsumer;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.paging.PageTransactionInfo;
 import org.apache.activemq.artemis.core.paging.PagingManager;
@@ -606,7 +605,7 @@ public final class PagingManagerImpl implements PagingManager {
       if (rebuildingPageCounters) {
          logger.debug("Rebuild page counters is already underway, ignoring call");
       }
-      Map<Long, PageTransactionInfo> transactionsSet = new LongObjectHashMap();
+      Map<Long, PageTransactionInfo> transactionsSet = new HashMap<>();
       // making a copy
       transactions.forEach((a, b) -> {
          transactionsSet.put(a, b);

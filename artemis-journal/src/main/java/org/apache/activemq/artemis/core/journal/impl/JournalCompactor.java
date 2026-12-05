@@ -22,7 +22,8 @@ import java.util.LinkedList;
 import java.util.List;
 
 import io.netty.util.collection.IntObjectHashMap;
-import io.netty.util.collection.LongObjectHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.activemq.artemis.core.io.SequentialFileFactory;
 import org.apache.activemq.artemis.core.journal.EncoderPersister;
 import org.apache.activemq.artemis.core.journal.RecordInfo;
@@ -46,8 +47,8 @@ public class JournalCompactor extends AbstractJournalUpdateTask implements Journ
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
-   LongObjectHashMap<LinkedList<RunnableEx>> pendingWritesOnTX = new LongObjectHashMap<>();
-   IntObjectHashMap<LongObjectHashMap<RunnableEx>> pendingUpdates = new IntObjectHashMap<>();
+   Map<Long, LinkedList<RunnableEx>> pendingWritesOnTX = new HashMap<>();
+   IntObjectHashMap<Map<Long, RunnableEx>> pendingUpdates = new IntObjectHashMap<>();
 
    // We try to separate old record from new ones when doing the compacting
    // this is a split line
@@ -196,8 +197,8 @@ public class JournalCompactor extends AbstractJournalUpdateTask implements Journ
    }
 
    public void flushUpdates() throws Exception {
-      Collection<LongObjectHashMap<RunnableEx>> recordsUpdate = this.pendingUpdates.values();
-      for (LongObjectHashMap<RunnableEx> recordMap : recordsUpdate) {
+      Collection<Map<Long, RunnableEx>> recordsUpdate = this.pendingUpdates.values();
+      for (Map<Long, RunnableEx> recordMap : recordsUpdate) {
          for (RunnableEx ex : recordMap.values()) {
             ex.run();
          }
@@ -406,7 +407,7 @@ public class JournalCompactor extends AbstractJournalUpdateTask implements Journ
    }
 
    public void replaceableRecord(byte recordType) {
-      LongObjectHashMap<RunnableEx> longmap = new LongObjectHashMap();
+      Map<Long, RunnableEx> longmap = new HashMap<>();
       pendingUpdates.put(recordType, longmap);
    }
 
@@ -415,7 +416,7 @@ public class JournalCompactor extends AbstractJournalUpdateTask implements Journ
       logger.trace("onReadUpdateRecord {}", info);
 
       if (containsRecord(info.id)) {
-         LongObjectHashMap<RunnableEx> longmap = pendingUpdates.get(info.userRecordType);
+         Map<Long, RunnableEx> longmap = pendingUpdates.get(info.userRecordType);
          if (longmap == null) {
             // if not replaceable, we have to always produce the update
             produceUpdateRecord(info);

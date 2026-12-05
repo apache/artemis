@@ -25,7 +25,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.utils.collections.LinkedListImpl;
 import org.apache.activemq.artemis.utils.collections.LinkedListIterator;
@@ -1046,7 +1045,7 @@ public final class PriorityLinkedListTest {
    }
 
    class WibbleNodeStore implements NodeStore<Wibble> {
-      LongObjectHashMap<LinkedListImpl.Node<Wibble>> list = new LongObjectHashMap<>();
+      Map<Long, LinkedListImpl.Node<Wibble>> list = new HashMap<>();
 
       @Override
       public void storeNode(Wibble element, LinkedListImpl.Node<Wibble> node) {

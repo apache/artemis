@@ -18,7 +18,8 @@ package org.apache.activemq.artemis.core.paging.impl;
 
 import java.util.function.Consumer;
 
-import io.netty.util.collection.LongObjectHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.activemq.artemis.core.paging.PagingStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +38,7 @@ public class PageCache {
       this.owner = owner;
    }
 
-   private final LongObjectHashMap<Page> usedPages = new LongObjectHashMap<>();
+   private final Map<Long, Page> usedPages = new HashMap<>();
 
    public synchronized Page get(long pageID) {
       return usedPages.get(pageID);
