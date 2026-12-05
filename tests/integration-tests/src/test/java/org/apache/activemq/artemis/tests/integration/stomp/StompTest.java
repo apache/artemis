@@ -1985,6 +1985,40 @@ public class StompTest extends StompTestBase {
    }
 
    @Test
+   public void testPrefixedMulticastSubscriptionWithAnycastDefaultRoutingType() throws Exception {
+      int port = 61614;
+
+      URI uri = createStompClientUri(scheme, hostname, port);
+
+      final String ADDRESS = UUID.randomUUID().toString();
+      server.getAddressSettingsRepository().addMatch("#", new AddressSettings().setDefaultAddressRoutingType(RoutingType.ANYCAST).setDefaultQueueRoutingType(RoutingType.ANYCAST));
+      server.getRemotingService().createAcceptor("test", "tcp://" + hostname + ":" + port + "?protocols=STOMP&anycastPrefix=/queue/&multicastPrefix=/topic/").start();
+      StompClientConnection conn = StompClientConnectionFactory.createClientConnection(uri);
+      conn.connect(defUser, defPass);
+
+      String uuid = UUID.randomUUID().toString();
+      ClientStompFrame frame = conn.createFrame(Stomp.Commands.SUBSCRIBE).addHeader(Stomp.Headers.Subscribe.DESTINATION, "/topic/" + ADDRESS).addHeader(Stomp.Headers.RECEIPT_REQUESTED, uuid);
+      frame = conn.sendFrame(frame);
+      assertEquals(uuid, frame.getHeader(Stomp.Headers.Response.RECEIPT_ID));
+
+      AddressInfo addressInfo = server.getAddressInfo(SimpleString.of(ADDRESS));
+      assertNotNull(addressInfo, "No address was created with the name " + ADDRESS);
+      assertTrue(addressInfo.getRoutingTypes().contains(RoutingType.MULTICAST));
+      // the subscription queue must *not* be created as ANYCAST or else it gets added to the address's routing types
+      assertFalse(addressInfo.getRoutingTypes().contains(RoutingType.ANYCAST));
+
+      frame = send(conn, "/topic/" + ADDRESS, null, "Hello World", true);
+      assertNotEquals("ERROR", frame.getCommand());
+      frame = conn.receiveFrame(2000);
+      assertEquals(Stomp.Responses.MESSAGE, frame.getCommand());
+      assertEquals("Hello World", frame.getBody());
+
+      unsubscribe(conn, null, "/topic/" + ADDRESS, true, false);
+
+      conn.disconnect();
+   }
+
+   @Test
    public void testDotPrefixedSendAndRecieveAnycast() throws Exception {
       testPrefixedSendAndRecieve("jms.queue.", RoutingType.ANYCAST);
    }
