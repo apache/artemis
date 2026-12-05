@@ -287,6 +287,8 @@ public final class AIOSequentialFileFactory extends AbstractSequentialFileFactor
       if (running.compareAndSet(false, true)) {
          super.start();
 
+         buffersControl.start();
+
          this.libaioContext = new LibaioContext(maxIO, true, dataSync);
 
          this.running.set(true);
@@ -319,6 +321,10 @@ public final class AIOSequentialFileFactory extends AbstractSequentialFileFactor
 
          super.stop();
       }
+   }
+
+   public ReuseBuffersController getBuffersControl() {
+      return buffersControl;
    }
 
    /**
@@ -463,7 +469,7 @@ public final class AIOSequentialFileFactory extends AbstractSequentialFileFactor
    /**
     * Class that will control buffer-reuse
     */
-   private class ReuseBuffersController {
+   protected class ReuseBuffersController {
 
       private volatile long bufferReuseLastTime = System.currentTimeMillis();
 
@@ -535,6 +541,11 @@ public final class AIOSequentialFileFactory extends AbstractSequentialFileFactor
          }
       }
 
+      public synchronized void start() {
+         stopped = false;
+         bufferReuseLastTime = System.currentTimeMillis();
+      }
+
       public synchronized void stop() {
          stopped = true;
          clearPoll();
@@ -565,6 +576,10 @@ public final class AIOSequentialFileFactory extends AbstractSequentialFileFactor
                }
             }
          }
+      }
+
+      public Queue<ByteBuffer> getReuseBuffersQueue() {
+         return reuseBuffersQueue;
       }
    }
 
