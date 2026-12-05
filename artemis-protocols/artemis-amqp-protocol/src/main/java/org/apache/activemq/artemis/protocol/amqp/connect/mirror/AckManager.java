@@ -31,7 +31,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -179,7 +178,7 @@ public class AckManager implements ActiveMQComponent {
          return false;
       }
 
-      Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retries = sortRetries();
+      Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retries = sortRetries();
 
       flushMirrorTargets();
 
@@ -218,10 +217,10 @@ public class AckManager implements ActiveMQComponent {
    // Sort the ACK list by address
    // We have the retries by queue, we need to sort them by address
    // as we will perform all the retries on the same addresses at the same time (in the Multicast case with multiple queues acking)
-   public Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortRetries() {
+   public Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortRetries() {
       // We will group the retries by address,
       // so we perform all of the queues in the same address at once
-      Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retriesByAddress = new HashMap<>();
+      Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retriesByAddress = new HashMap<>();
 
       Iterator<JournalHashMap<Long, AckRetry, AckRetry, Queue>> queueRetriesIterator = journalHashMapProvider.getMaps().iterator();
 
@@ -231,9 +230,9 @@ public class AckManager implements ActiveMQComponent {
             Queue queue = ackRetries.getContext();
             if (queue != null) {
                SimpleString address = queue.getAddress();
-               LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> queueRetriesOnAddress = retriesByAddress.get(address);
+               Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> queueRetriesOnAddress = retriesByAddress.get(address);
                if (queueRetriesOnAddress == null) {
-                  queueRetriesOnAddress = new LongObjectHashMap<>();
+                  queueRetriesOnAddress = new HashMap<>();
                   retriesByAddress.put(address, queueRetriesOnAddress);
                }
                queueRetriesOnAddress.put(queue.getID(), ackRetries);
@@ -244,7 +243,7 @@ public class AckManager implements ActiveMQComponent {
       return retriesByAddress;
    }
 
-   private boolean isSnapshotComplete(LongObjectHashMap<AtomicInteger> pendingSnapshot) {
+   private boolean isSnapshotComplete(Map<Long, AtomicInteger> pendingSnapshot) {
       AtomicBoolean complete = new AtomicBoolean(true);
       pendingSnapshot.forEach((l, count) -> {
          if (count.get() > 0) {
@@ -256,14 +255,14 @@ public class AckManager implements ActiveMQComponent {
    }
 
    // to be used with the same executor as the PagingStore executor
-   public void retryAddress(SimpleString address, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksToRetry) {
+   public void retryAddress(SimpleString address, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksToRetry) {
 
 
       // This is an optimization:
       // we peek at how many records we currently have. When we scan all the records that were initially input we would
       // interrupt the scan and start over
       // to avoid scanning for records that will never match since new ones are probably "in the past" now
-      LongObjectHashMap<AtomicInteger> snapshotCount = buildCounterSnapshot(acksToRetry);
+      Map<Long, AtomicInteger> snapshotCount = buildCounterSnapshot(acksToRetry);
 
       MirrorController previousController = AMQPMirrorControllerTarget.getControllerInUse();
       logger.trace("retrying address {} on server {}", address, server);
@@ -331,8 +330,8 @@ public class AckManager implements ActiveMQComponent {
       }
    }
 
-   private static LongObjectHashMap<AtomicInteger> buildCounterSnapshot(LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksToRetry) {
-      LongObjectHashMap<AtomicInteger> snapshotCount = new LongObjectHashMap<>();
+   private static Map<Long, AtomicInteger> buildCounterSnapshot(Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksToRetry) {
+      Map<Long, AtomicInteger> snapshotCount = new HashMap<>();
       acksToRetry.forEach((l, map) -> {
          AtomicInteger recordCount = new AtomicInteger(0);
          snapshotCount.put(l, recordCount);
@@ -356,7 +355,7 @@ public class AckManager implements ActiveMQComponent {
 
    }
 
-   private void validateExpiredSet(SimpleString address, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry) {
+   private void validateExpiredSet(SimpleString address, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry) {
       queuesToRetry.forEach((q, r) -> this.validateExpireSet(address, q, r));
    }
 
@@ -386,8 +385,8 @@ public class AckManager implements ActiveMQComponent {
       }
    }
 
-   private void retryPage(LongObjectHashMap<AtomicInteger> snapshotCount,
-                          LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry,
+   private void retryPage(Map<Long, AtomicInteger> snapshotCount,
+                          Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry,
                           SimpleString address,
                           Page page) throws Exception {
 
@@ -470,7 +469,7 @@ public class AckManager implements ActiveMQComponent {
    /**
     * {@return {@code true} if there are retries ready to be scanned on paging}
     */
-   private boolean checkRetriesAndPaging(LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry, LongObjectHashMap<AtomicInteger> snapshotCount) {
+   private boolean checkRetriesAndPaging(Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> queuesToRetry, Map<Long, AtomicInteger> snapshotCount) {
       boolean needScanOnPaging = false;
       Iterator<Map.Entry<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> iter = queuesToRetry.entrySet().iterator();
 
@@ -573,12 +572,12 @@ public class AckManager implements ActiveMQComponent {
     * It will perform each address individually, one by one.
     */
    class MultiStepProgress {
-      Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retryList;
+      Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retryList;
 
-      Iterator<Map.Entry<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>>> retryIterator;
+      Iterator<Map.Entry<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>>> retryIterator;
 
 
-      MultiStepProgress(Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retryList) {
+      MultiStepProgress(Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> retryList) {
          this.retryList = retryList;
          retryIterator = retryList.entrySet().iterator();
       }
@@ -589,7 +588,7 @@ public class AckManager implements ActiveMQComponent {
                logger.trace("Iterator is done on retry, server={}", server);
                AckManager.this.endRetry();
             } else {
-               Map.Entry<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> entry = retryIterator.next();
+               Map.Entry<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> entry = retryIterator.next();
 
                //////////////////////////////////////////////////////////////////////
                // Issue a deliverAsync on each queue before doing the retries

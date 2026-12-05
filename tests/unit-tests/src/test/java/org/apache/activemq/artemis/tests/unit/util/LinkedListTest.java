@@ -32,7 +32,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.utils.collections.LinkedListImpl;
@@ -284,19 +283,19 @@ public class LinkedListTest extends ActiveMQTestBase {
 
    static class ListNodeStore implements NodeStore<ObservableNode> {
       // this is for serverID = null;
-      LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> nodeLongObjectHashMap = new LongObjectHashMap<>();
+      Map<Long, LinkedListImpl.Node<ObservableNode>> nodeLongObjectHashMap = new HashMap<>();
 
-      Map<Object, LongObjectHashMap<LinkedListImpl.Node<ObservableNode>>> mapList = new HashMap<>();
+      Map<Object, Map<Long, LinkedListImpl.Node<ObservableNode>>> mapList = new HashMap<>();
 
       @Override
       public void storeNode(ObservableNode element, LinkedListImpl.Node<ObservableNode> node) {
-         LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> map = getNodesMap(element.serverID);
-         map.put(element.id, node);
+         Map<Long, LinkedListImpl.Node<ObservableNode>> map = getNodesMap(element.serverID);
+         map.put((long) element.id, node);
       }
 
       @Override
       public LinkedListImpl.Node<ObservableNode> getNode(String listID, long id) {
-         LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> map = getNodesMap(listID);
+         Map<Long, LinkedListImpl.Node<ObservableNode>> map = getNodesMap(listID);
          if (map == null) {
             return null;
          }
@@ -305,20 +304,20 @@ public class LinkedListTest extends ActiveMQTestBase {
 
       @Override
       public void removeNode(ObservableNode element, LinkedListImpl.Node<ObservableNode> node) {
-         LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> map = getNodesMap(element.serverID);
+         Map<Long, LinkedListImpl.Node<ObservableNode>> map = getNodesMap(element.serverID);
          if (map != null) {
-            map.remove(element.id);
+            map.remove((long) element.id);
          }
       }
 
-      private LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> getNodesMap(String listID) {
+      private Map<Long, LinkedListImpl.Node<ObservableNode>> getNodesMap(String listID) {
          if (listID == null) {
             return nodeLongObjectHashMap;
          } else {
-            LongObjectHashMap<LinkedListImpl.Node<ObservableNode>> theMap = mapList.get(listID);
+            Map<Long, LinkedListImpl.Node<ObservableNode>> theMap = mapList.get(listID);
 
             if (theMap == null) {
-               theMap = new LongObjectHashMap<>();
+               theMap = new HashMap<>();
                mapList.put(listID, theMap);
             }
             return theMap;
@@ -334,7 +333,7 @@ public class LinkedListTest extends ActiveMQTestBase {
       @Override
       public int size() {
          int size = 0;
-         for (LongObjectHashMap list : mapList.values()) {
+         for (Map<Long, LinkedListImpl.Node<ObservableNode>> list : mapList.values()) {
             size = +list.size();
          }
          return nodeLongObjectHashMap.size() + size;

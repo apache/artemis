@@ -33,7 +33,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -277,10 +276,10 @@ public class RepeatStartBackupTest extends ActiveMQTestBase {
                                    long queueIdOnServerLive,
                                    int messagesSent) {
       AckManager liveManager = AckManagerProvider.getManager(server);
-      Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = liveManager.sortRetries();
+      Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = liveManager.sortRetries();
       assertEquals(1, sortedRetries.size());
 
-      LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> retryAddress = sortedRetries.get(SimpleString.of(queueName));
+      Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> retryAddress = sortedRetries.get(SimpleString.of(queueName));
       JournalHashMap<Long, AckRetry, AckRetry, Queue> journalHashMapBackup = retryAddress.get(queueIdOnServerLive);
       assertEquals(messagesSent, journalHashMapBackup.size());
    }

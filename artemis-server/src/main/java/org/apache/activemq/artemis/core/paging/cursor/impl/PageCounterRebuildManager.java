@@ -18,7 +18,8 @@
 package org.apache.activemq.artemis.core.paging.cursor.impl;
 
 import io.netty.util.collection.IntObjectHashMap;
-import io.netty.util.collection.LongObjectHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.activemq.artemis.core.paging.PageTransactionInfo;
 import org.apache.activemq.artemis.core.paging.PagedMessage;
 import org.apache.activemq.artemis.core.paging.PagingManager;
@@ -37,7 +38,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.invoke.MethodHandles;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -57,7 +57,7 @@ public class PageCounterRebuildManager implements Runnable {
    private boolean paging;
    private long limitPageId;
    private int limitMessageNr;
-   private LongObjectHashMap<CopiedSubscription> copiedSubscriptionMap = new LongObjectHashMap<>();
+   private Map<Long, CopiedSubscription> copiedSubscriptionMap = new HashMap<>();
    private final Set<Long> storedLargeMessages;
 
 
@@ -326,7 +326,7 @@ public class PageCounterRebuildManager implements Runnable {
 
       private boolean empty = true;
 
-      LongObjectHashMap<CopiedConsumedPage> consumedPageMap = new LongObjectHashMap<>();
+      Map<Long, CopiedConsumedPage> consumedPageMap = new HashMap<>();
 
       // this is not a copy! This will be the actual object listed in the PageSubscription
       // any changes to this object will reflect in the system and management;

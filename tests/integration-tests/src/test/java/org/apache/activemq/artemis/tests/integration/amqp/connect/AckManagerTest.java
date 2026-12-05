@@ -31,7 +31,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import io.netty.util.collection.LongObjectHashMap;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -185,11 +184,11 @@ public class AckManagerTest extends ActiveMQTestBase {
          logger.info("Repeating {}", repeat);
          AckManager ackManager = AckManagerProvider.getManager(server1);
 
-         Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = ackManager.sortRetries();
+         Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = ackManager.sortRetries();
 
          assertEquals(1, sortedRetries.size());
 
-         LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksOnAddress = sortedRetries.get(c1s1.getAddress());
+         Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksOnAddress = sortedRetries.get(c1s1.getAddress());
 
          assertEquals(2, acksOnAddress.size());
 
@@ -218,9 +217,9 @@ public class AckManagerTest extends ActiveMQTestBase {
 
       AckManager ackManager = AckManagerProvider.getManager(server1);
       ackManager.start();
-      Map<SimpleString, LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = ackManager.sortRetries();
+      Map<SimpleString, Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>>> sortedRetries = ackManager.sortRetries();
       assertEquals(1, sortedRetries.size());
-      LongObjectHashMap<JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksOnAddress = sortedRetries.get(c1s1.getAddress());
+      Map<Long, JournalHashMap<Long, AckRetry, AckRetry, Queue>> acksOnAddress = sortedRetries.get(c1s1.getAddress());
       JournalHashMap<Long, AckRetry, AckRetry, Queue> acksOnc1s1 = acksOnAddress.get(c1s1.getID());
       JournalHashMap<Long, AckRetry, AckRetry, Queue> acksOnc2s2 = acksOnAddress.get(c2s2.getID());
 

@@ -25,16 +25,20 @@ import javax.jms.MessageProducer;
 import javax.jms.Session;
 import javax.jms.TextMessage;
 import java.lang.invoke.MethodHandles;
+import java.util.HashSet;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.core.paging.PagingManager;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageSubscriptionCounterImpl;
+import org.apache.activemq.artemis.core.paging.impl.PageTransactionInfoImpl;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageSubscriptionCounterImplAccessor;
 import org.apache.activemq.artemis.core.persistence.StorageManager;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
@@ -319,5 +323,47 @@ public class PageCounterRebuildTest extends ActiveMQTestBase {
 
       Wait.assertEquals(0L, serverQueue::getMessageCount, 1000, 100);
       Wait.assertEquals(0L, serverNonConsumedQueue::getMessageCount, 1000, 100);
+   }
+
+   // ARTEMIS-6398 - Netty's LongObjectHashMap exhibited O(n^2) behavior with sparse key
+   // distributions during rebuildCounters, causing 20+ minute broker startups.
+   // Stride 65536 (2^16) causes all keys to collide in LongObjectHashMap's
+   // power-of-2 open-addressing table, reproducing the production hotspot.
+   @Test
+   public void testRebuildCounterSparseTransactionIDs() throws Exception {
+      ActiveMQServer server = createServer(true, true);
+      AddressSettings defaultSetting = new AddressSettings().setPageSizeBytes(100 * 1024);
+      server.getAddressSettingsRepository().addMatch("#", defaultSetting);
+      server.start();
+
+      String queueName = getName();
+      server.addAddressInfo(new AddressInfo(queueName).addRoutingType(RoutingType.ANYCAST));
+      server.createQueue(QueueConfiguration.of(queueName).setRoutingType(RoutingType.ANYCAST));
+
+      Queue serverQueue = server.locateQueue(queueName);
+      assertNotNull(serverQueue);
+      serverQueue.getPagingStore().startPaging();
+
+      PagingManager pagingManager = server.getPagingManager();
+
+      final long BASE_ID = 3_000_000_000L;
+      final int COUNT = 400_000;
+      final long STRIDE = 65_536L;
+
+      for (int i = 0; i < COUNT; i++) {
+         PageTransactionInfoImpl tx = new PageTransactionInfoImpl(BASE_ID + (long) i * STRIDE);
+         tx.increment(1, 0);
+         pagingManager.addTransaction(tx);
+      }
+
+      assertEquals(COUNT, pagingManager.getTransactions().size());
+
+      long start = System.nanoTime();
+      Future<Object> result = pagingManager.rebuildCounters(new HashSet<>());
+      result.get(30, TimeUnit.SECONDS);
+      long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+      logger.debug("rebuildCounters with {} sparse transactions completed in {} ms", COUNT, elapsedMs);
+      assertTrue(elapsedMs < 5_000, "rebuildCounters with sparse transaction IDs took " + elapsedMs + " ms, expected < 10s");
    }
 }

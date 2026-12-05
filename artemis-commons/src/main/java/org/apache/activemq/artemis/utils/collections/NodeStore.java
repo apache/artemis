@@ -17,7 +17,7 @@
 package org.apache.activemq.artemis.utils.collections;
 
 /**
- * This interface is meant to encapsulate the usage of {@code HashMap<ListID, LongObjectHashMap<ElementType>>}
+ * This interface is meant to encapsulate the usage of {@code HashMap<ListID, HashMap<Long, ElementType>>}
  * The implementation should store the node in such way that you can access it through {@link #getNode(String, long)}
  */
 public interface NodeStore<E> {
