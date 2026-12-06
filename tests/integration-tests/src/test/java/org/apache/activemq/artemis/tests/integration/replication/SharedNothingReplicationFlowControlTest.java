@@ -399,9 +399,9 @@ public class SharedNothingReplicationFlowControlTest extends ActiveMQTestBase {
       File primaryDir = newFolder(brokersFolder, "primary");
       conf.setBrokerInstance(primaryDir);
 
-      conf.addAcceptorConfiguration("primary", "tcp://localhost:61616?writeBufferHighWaterMark=2048&writeBufferLowWaterMark=2048");
+      conf.addAcceptorConfiguration("primary", "tcp://localhost:61616?writeBufferHighWaterMark=2048&writeBufferLowWaterMark=2048&tcpSendBufferSize=2048");
       conf.addConnectorConfiguration("backup", "tcp://localhost:61617");
-      conf.addConnectorConfiguration("primary", "tcp://localhost:61616");
+      conf.addConnectorConfiguration("primary", "tcp://localhost:61616?tcpReceiveBufferSize=2048");
 
       conf.setClusterUser("mycluster");
       conf.setClusterPassword("mypassword");
