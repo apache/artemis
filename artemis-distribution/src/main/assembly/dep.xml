@@ -51,7 +51,7 @@
       <!-- native -->
       <dependencySet>
          <includes>
-            <include>org.apache.activemq:activemq-artemis-native</include>
+            <include>org.apache.artemis:artemis-native</include>
          </includes>
          <outputDirectory>bin</outputDirectory>
          <unpack>true</unpack>

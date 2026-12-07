@@ -89,9 +89,9 @@
          <artifactId>artemis-mqtt-protocol</artifactId>
       </dependency>
       <dependency>
-         <groupId>org.apache.activemq</groupId>
-         <artifactId>activemq-artemis-native</artifactId>
-         <version>${activemq-artemis-native-version}</version>
+         <groupId>org.apache.artemis</groupId>
+         <artifactId>artemis-native</artifactId>
+         <version>${artemis-native-version}</version>
       </dependency>
       <dependency>
          <groupId>org.apache.artemis</groupId>
