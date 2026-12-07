@@ -329,4 +329,46 @@ public class JMXAccessControlListTest {
       assertFalse(controlList.authorizeUserForMethod(new ObjectName("org.myDomain:type=foo"), "listSomething", Set.of("view")));
    }
 
+   @Test
+   public void testAuthorize_MethodAddedToExistingKeyAfterLookup() throws MalformedObjectNameException {
+      JMXAccessControlList controlList = new JMXAccessControlList();
+      controlList.addToRoleAccess("org.myDomain", "type=foo", "listSomething", "view");
+
+      ObjectName objectName = new ObjectName("org.myDomain:type=foo");
+      assertTrue(controlList.authorizeUserForMethod(objectName, "listSomething", Set.of("view")));
+      assertFalse(controlList.authorizeUserForMethod(objectName, "getSomething", Set.of("view")));
+
+      controlList.addToRoleAccess("org.myDomain", "type=foo", "getSomething", "view");
+
+      assertTrue(controlList.authorizeUserForMethod(objectName, "getSomething", Set.of("view")));
+   }
+
+   @Test
+   public void testManyKeysWithDots() throws MalformedObjectNameException {
+      // many keys holding '.' go through the regex patterns, every one of them has to keep resolving correctly
+      JMXAccessControlList controlList = new JMXAccessControlList();
+      controlList.addToRoleAccess("org.myDomain", null, "listSomething", "domainRole");
+      for (int i = 0; i < 1000; i++) {
+         controlList.addToRoleAccess("org.myDomain", "address=QUEUE.ADDRESS" + i, "listSomething", "addressRole" + i);
+         controlList.addToRoleAccess("org.myDomain", "queue=DLQ.QUEUE.ADDRESS" + i, "listSomething", "queueRole" + i);
+      }
+
+      for (int round = 0; round < 2; round++) {
+         for (int i = 0; i < 1000; i++) {
+            ObjectName address = new ObjectName("org.myDomain:address=\"QUEUE.ADDRESS" + i + "\"");
+            assertTrue(controlList.authorizeUserForMethod(address, "listSomething", Set.of("addressRole" + i)));
+            assertFalse(controlList.authorizeUserForMethod(address, "listSomething", Set.of("domainRole")));
+
+            ObjectName queue = new ObjectName("org.myDomain:queue=\"DLQ.QUEUE.ADDRESS" + i + "\"");
+            assertTrue(controlList.authorizeUserForMethod(queue, "listSomething", Set.of("queueRole" + i)));
+            assertFalse(controlList.authorizeUserForMethod(queue, "listSomething", Set.of("addressRole" + i)));
+         }
+      }
+
+      // '.' is a regex wildcard in keys, so it matches any character
+      assertTrue(controlList.authorizeUserForMethod(new ObjectName("org.myDomain:address=QUEUExADDRESS7"), "listSomething", Set.of("addressRole7")));
+      // no key matches, fall back to the domain access
+      assertTrue(controlList.authorizeUserForMethod(new ObjectName("org.myDomain:address=OTHER"), "listSomething", Set.of("domainRole")));
+   }
+
 }
