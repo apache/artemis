@@ -90,7 +90,7 @@
       <logging.config>log4j2-tests-config.properties</logging.config>
       <modular.jdk.surefire.arg>--add-modules java.sql,jdk.unsupported </modular.jdk.surefire.arg>
 
-      <activemq-artemis-native-version>2.0.0</activemq-artemis-native-version>
+      <artemis-native-version>3.0.0</artemis-native-version>
       <artemis-console-version>1.8.0</artemis-console-version>
       <karaf.version>4.4.13</karaf.version>
       <karaf.javase>${maven.compiler.target}</karaf.javase>
@@ -586,7 +586,7 @@
 
             <activemq-surefire-argline>
                -Dlog4j2.configurationFile="file:${activemq.basedir}/tests/config/${logging.config}"
-               -Djava.library.path="${activemq.basedir}/activemq-artemis-native/bin" -Djgroups.bind_addr=localhost -Dorg.apache.activemq.artemis.api.core.UDPBroadcastEndpointFactory.localBindAddress=localhost
+               -Djava.library.path="${activemq.basedir}/artemis-native/bin" -Djgroups.bind_addr=localhost -Dorg.apache.activemq.artemis.api.core.UDPBroadcastEndpointFactory.localBindAddress=localhost
                -Djava.net.preferIPv4Stack=true -Dbasedir=${basedir}
                @{jacoco.agent} -Djacoco.agent=@{jacoco.agent}
             </activemq-surefire-argline>
@@ -695,7 +695,7 @@
                                        <fileset dir="${activemq.basedir}/artemis-jms-client/target/classes" />
                                        <fileset dir="${activemq.basedir}/artemis-jms-server/target/classes" />
                                        <fileset dir="${activemq.basedir}/artemis-journal/target/classes" />
-                                       <fileset dir="${activemq.basedir}/activemq-artemis-native/target/classes" />
+                                       <fileset dir="${activemq.basedir}/artemis-native/target/classes" />
                                        <fileset dir="${activemq.basedir}/artemis-ra/target/classes" />
                                        <fileset dir="${activemq.basedir}/artemis-selector/target/classes" />
                                        <fileset dir="${activemq.basedir}/artemis-server/target/classes" />
@@ -714,7 +714,7 @@
                                        <fileset dir="${activemq.basedir}/artemis-jms-client/src/main/java" />
                                        <fileset dir="${activemq.basedir}/artemis-jms-server/src/main/java" />
                                        <fileset dir="${activemq.basedir}/artemis-journal/src/main/java" />
-                                       <fileset dir="${activemq.basedir}/activemq-artemis-native/src/main/java" />
+                                       <fileset dir="${activemq.basedir}/artemis-native/src/main/java" />
                                        <fileset dir="${activemq.basedir}/artemis-ra/src/main/java" />
                                        <fileset dir="${activemq.basedir}/artemis-selector/src/main/java" />
                                        <fileset dir="${activemq.basedir}/artemis-server/src/main/java" />
@@ -974,7 +974,7 @@
                      <exclude>**/CMakeFiles/</exclude>
                      <exclude>**/Makefile</exclude>
                      <exclude>**/cmake_install.cmake</exclude>
-                     <exclude>activemq-artemis-native/src/main/c/org_apache_activemq_artemis_jlibaio_LibaioContext.h</exclude>
+                     <exclude>artemis-native/src/main/c/org_apache_artemis_jlibaio_LibaioContext.h</exclude>
                      <exclude>**/dependency-reduced-pom.xml</exclude>
 
                      <!-- Mockito -->
@@ -1078,9 +1078,9 @@
             <configuration>
                <artifactItems>
                   <artifactItem>
-                     <groupId>org.apache.activemq</groupId>
-                     <artifactId>activemq-artemis-native</artifactId>
-                     <version>${activemq-artemis-native-version}</version>
+                     <groupId>org.apache.artemis</groupId>
+                     <artifactId>artemis-native</artifactId>
+                     <version>${artemis-native-version}</version>
                      <type>jar</type>
                      <overWrite>false</overWrite>
                      <outputDirectory>${project.build.directory}/bin</outputDirectory>

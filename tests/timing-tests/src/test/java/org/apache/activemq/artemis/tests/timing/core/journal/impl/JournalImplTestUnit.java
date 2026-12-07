@@ -19,7 +19,7 @@ package org.apache.activemq.artemis.tests.timing.core.journal.impl;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 
-import org.apache.activemq.artemis.nativo.jlibaio.LibaioContext;
+import org.apache.artemis.nativo.jlibaio.LibaioContext;
 import org.apache.activemq.artemis.tests.unit.core.journal.impl.JournalImplTestBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
