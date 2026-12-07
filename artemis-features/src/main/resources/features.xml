@@ -85,7 +85,7 @@
 
 		<bundle dependency="true">mvn:org.snakeyaml/snakeyaml-engine/${snakeyaml-engine.version}</bundle>
 
-		<bundle>mvn:org.apache.activemq/activemq-artemis-native/${activemq-artemis-native-version}</bundle>
+		<bundle>mvn:org.apache.artemis/artemis-native/${artemis-native-version}</bundle>
 		<bundle>mvn:org.apache.artemis/artemis-lockmanager-api/${pom.version}</bundle>
 		<bundle>mvn:org.apache.artemis/artemis-server-osgi/${pom.version}</bundle>
 	</feature>
