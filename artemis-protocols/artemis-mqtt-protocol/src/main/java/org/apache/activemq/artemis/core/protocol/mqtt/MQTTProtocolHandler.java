@@ -308,6 +308,10 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
    void handleDisconnect(MqttMessage disconnect) throws Exception {
       if (disconnect != null && disconnect.variableHeader() instanceof MqttReasonCodeAndPropertiesVariableHeader variableHeader) {
+         if (variableHeader.reasonCode() == MQTTReasonCodes.DISCONNECT_WITH_WILL_MESSAGE) {
+            session.sendWillMessage();
+         }
+
          Integer sessionExpiryInterval = MQTTUtil.getProperty(Integer.class, variableHeader.properties(), SESSION_EXPIRY_INTERVAL, null);
          if (sessionExpiryInterval != null) {
             int originalSessionExpiryInterval = session.getState().getClientSessionExpiryInterval();

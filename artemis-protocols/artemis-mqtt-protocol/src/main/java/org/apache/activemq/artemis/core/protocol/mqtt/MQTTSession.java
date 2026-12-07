@@ -294,27 +294,30 @@ public class MQTTSession {
    }
 
    public void sendWillMessage() {
-      if (state.getWillStatus() == MQTTSessionState.WillStatus.NOT_SENT) {
-         try {
-            state.setWillStatus(MQTTSessionState.WillStatus.SENDING);
-            MqttPublishMessage publishMessage = MqttMessageBuilders
-                .publish()
-                .messageId(0)
-                .qos(MqttQoS.valueOf(state.getWillQoSLevel()))
-                .retained(state.isWillRetain())
-                .topicName(state.getWillTopic())
-                .payload(state.getWillMessage() == null ? new EmptyByteBuf(PooledByteBufAllocator.DEFAULT) : state.getWillMessage())
-                .properties(state.getWillPublishProperties()).build();
-            logger.debug("{} sending will message: {}", this, publishMessage);
-            getMqttPublishManager().sendToQueue(publishMessage, true);
-            state.setWillStatus(MQTTSessionState.WillStatus.SENT);
-            state.setWillMessage(null);
-         } catch (ActiveMQSecurityException e) {
-            state.setWillStatus(MQTTSessionState.WillStatus.NOT_SENT);
-            MQTTLogger.LOGGER.authorizationFailureSendingWillMessage(e.getMessage());
-         } catch (Exception e) {
-            state.setWillStatus(MQTTSessionState.WillStatus.NOT_SENT);
-            MQTTLogger.LOGGER.errorSendingWillMessage(e);
+      final MQTTSessionState state = getState();
+      synchronized (state) {
+         if (state.getWillStatus() == MQTTSessionState.WillStatus.NOT_SENT) {
+            try {
+               state.setWillStatus(MQTTSessionState.WillStatus.SENDING);
+               MqttPublishMessage publishMessage = MqttMessageBuilders
+                       .publish()
+                       .messageId(0)
+                       .qos(MqttQoS.valueOf(state.getWillQoSLevel()))
+                       .retained(state.isWillRetain())
+                       .topicName(state.getWillTopic())
+                       .payload(state.getWillMessage() == null ? new EmptyByteBuf(PooledByteBufAllocator.DEFAULT) : state.getWillMessage())
+                       .properties(state.getWillPublishProperties()).build();
+               logger.debug("{} sending will message: {}", this, publishMessage);
+               getMqttPublishManager().sendToQueue(publishMessage, true);
+               state.setWillStatus(MQTTSessionState.WillStatus.SENT);
+               state.setWillMessage(null);
+            } catch (ActiveMQSecurityException e) {
+               state.setWillStatus(MQTTSessionState.WillStatus.NOT_SENT);
+               MQTTLogger.LOGGER.authorizationFailureSendingWillMessage(e.getMessage());
+            } catch (Exception e) {
+               state.setWillStatus(MQTTSessionState.WillStatus.NOT_SENT);
+               MQTTLogger.LOGGER.errorSendingWillMessage(e);
+            }
          }
       }
    }
