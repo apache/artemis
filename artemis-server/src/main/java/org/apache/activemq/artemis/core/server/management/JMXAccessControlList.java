@@ -40,6 +40,7 @@ public class JMXAccessControlList {
    private final Cache<ObjectName, Boolean> allowListCache = Caffeine.newBuilder().maximumSize(10000).build();
    private final Cache<String, Map<String, String>> keyPropertyCache = Caffeine.newBuilder().maximumSize(10000).build();
    private final Cache<String, Map<String, Bucket>> bucketedDomainCache = Caffeine.newBuilder().maximumSize(32).build();
+   private final Cache<String, Access> resolvedAccessCache = Caffeine.newBuilder().maximumSize(10000).build();
 
    private static final String REGEX_METACHARACTERS = ".?*+^$[](){}|\\";
 
@@ -84,6 +85,17 @@ public class JMXAccessControlList {
    }
 
    public boolean authorizeUserForMethod(ObjectName objectName, String methodName, Set<String> userRoles) {
+      /*
+       * Which Access applies depends only on the object name and the configured keys, not on the
+       * method or the roles, so resolve it once per object name. Without this every operation of
+       * every MBean runs the regex patterns again, which dominates listing all MBeans when many
+       * keys are configured.
+       */
+      return resolvedAccessCache.get(objectName.getCanonicalName(), k -> resolveAccess(objectName))
+         .authorizeUserForMethod(methodName, userRoles);
+   }
+
+   private Access resolveAccess(ObjectName objectName) {
       String domainKey = objectName.getDomain();
 
       Map<String, Bucket> bucketedMap = bucketedDomainCache.get(domainKey, d -> {
@@ -160,14 +172,15 @@ public class JMXAccessControlList {
             if (bucket != null) {
 
                // exact match check first
-               if (bucket.exactMatches().containsKey(key)) {
-                  return bucket.exactMatches().get(key).access().authorizeUserForMethod(methodName, userRoles);
+               AccessEntry exactEntry = bucket.exactMatches().get(key);
+               if (exactEntry != null) {
+                  return exactEntry.access();
                }
 
                // regex matching
                for (AccessEntry regexEntry : bucket.regexPatterns()) {
                   if (regexEntry.access().getKeyPattern().matcher(key).matches()) {
-                     return regexEntry.access().authorizeUserForMethod(methodName, userRoles);
+                     return regexEntry.access();
                   }
                }
             }
@@ -177,11 +190,11 @@ public class JMXAccessControlList {
 
          Access access = domainMap.get("");
          if (access != null) {
-            return access.authorizeUserForMethod(methodName, userRoles);
+            return access;
          }
       }
 
-      return defaultAccess.authorizeUserForMethod(methodName, userRoles);
+      return defaultAccess;
    }
 
    public boolean isInAllowList(ObjectName objectName) {
@@ -242,8 +255,9 @@ public class JMXAccessControlList {
       if (access == null) {
          access = new Access(domain, accessKey);
          domainMap.put(accessKey, access);
-         // a new key changes the buckets, existing keys are updated in place
+         // a new key changes the buckets and which Access an object name resolves to, existing keys are updated in place
          bucketedDomainCache.invalidate(domain);
+         resolvedAccessCache.invalidateAll();
       }
 
       if (method.equals(WILDCARD)) {
