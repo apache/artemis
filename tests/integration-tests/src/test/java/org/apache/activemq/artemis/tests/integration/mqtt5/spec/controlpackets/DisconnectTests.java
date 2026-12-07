@@ -16,14 +16,6 @@
  */
 package org.apache.activemq.artemis.tests.integration.mqtt5.spec.controlpackets;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-
 import io.netty.handler.codec.mqtt.MqttMessageType;
 import io.netty.handler.codec.mqtt.MqttProperties;
 import io.netty.handler.codec.mqtt.MqttReasonCodeAndPropertiesVariableHeader;
@@ -31,12 +23,22 @@ import org.apache.activemq.artemis.core.protocol.mqtt.MQTTInterceptor;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTReasonCodes;
 import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5TestSupport;
 import org.apache.activemq.artemis.utils.RandomUtil;
+import org.eclipse.paho.mqttv5.client.MqttAsyncClient;
 import org.eclipse.paho.mqttv5.client.MqttClient;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptions;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptionsBuilder;
 import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /*
  * Fulfilled by client or Netty codec (i.e. not tested here):
@@ -259,5 +261,47 @@ public class DisconnectTests extends MQTT5TestSupport {
       assertNull(getSessionStates().get(CLIENT_ID), "Session should be cleaned up immediately when session expiry is set to 0 in DISCONNECT");
 
       client.close();
+   }
+
+   /**
+    * Section 3.14.2.1 says that when the server receives a DISCONNECT with a Reason Code of 0x04, "The Client wishes to
+    * disconnect but requires that the Server also publishes its Will Message."
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testWillMessageSentOnDisconnect() throws Exception {
+      final byte[] WILL = RandomUtil.randomBytes();
+      final String TOPIC = "/topic/" + getTestMethodName();
+
+      CountDownLatch willSubLatch = new CountDownLatch(1);
+      MqttClient willSub = createPahoClient("willSub");
+      willSub.connect();
+      willSub.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) throws Exception {
+            assertArrayEquals(WILL, message.getPayload());
+            willSubLatch.countDown();
+         }
+      });
+      willSub.subscribe(TOPIC, 1);
+
+      MqttAsyncClient client = createAsyncPahoClient("willPub");
+      MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
+              .will(TOPIC, new MqttMessage(WILL))
+              .build();
+      client.connect(options).waitForCompletion();
+      client.disconnect(
+              30000,
+              null,
+              null,
+              MQTTReasonCodes.DISCONNECT_WITH_WILL_MESSAGE,
+              null
+      ).waitForCompletion();
+      client.close();
+
+      assertTrue(willSubLatch.await(500, TimeUnit.MILLISECONDS));
+
+      willSub.disconnect();
+      willSub.close();
    }
 }
