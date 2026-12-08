@@ -53,4 +53,7 @@ public interface ActiveMQJournalBundle {
    @Message(id = 149008, value = "Property '{}' not found for dialect '{}'")
    IllegalStateException propertyNotFound(String property, String dialect);
 
+   @Message(id = 149009, value = "Timed out waiting for {} pending AIO callbacks on file {}")
+   ActiveMQIOErrorException aioDrainTimeout(int pendingCount, String fileName);
+
 }
