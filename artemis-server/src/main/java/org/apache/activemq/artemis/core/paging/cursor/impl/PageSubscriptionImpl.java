@@ -322,9 +322,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
                   }
                }
             }
-         }
 
-         synchronized (consumedPages) {
             for (PageCursorInfo deletedPage : nonExistingPages) {
                consumedPages.remove(deletedPage.pageId);
             }
