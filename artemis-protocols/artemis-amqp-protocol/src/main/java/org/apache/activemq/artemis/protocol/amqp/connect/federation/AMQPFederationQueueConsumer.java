@@ -414,7 +414,7 @@ public final class AMQPFederationQueueConsumer extends AMQPFederationConsumer {
       private final Runnable checkForNoBacklogRunnable = this::checkForNoBacklogOnQueue;
       private final Runnable performCreditTopUpRunnable = this::performCreditTopUp;
 
-      private int lastBacklogCheckDelay;
+      private volatile int lastBacklogCheckDelay;
 
       private void checkIfCreditTopUpNeeded() {
          if (!connection.isHandler()) {
@@ -433,6 +433,11 @@ public final class AMQPFederationQueueConsumer extends AMQPFederationConsumer {
       }
 
       private void checkForNoBacklogOnQueue() {
+         // Once closed or stopped the receiver should not continue to schedule any more checks.
+         if (!isStarted() || receiver.getLocalState() != EndpointState.ACTIVE) {
+            return;
+         }
+
          // Only when there is no backlog do we grant new credit, otherwise we must wait until
          // the local backlog is zero. The top up must be run from the connection executor.
          if (localQueue.getPendingMessageCount() == 0) {
