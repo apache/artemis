@@ -58,24 +58,24 @@ public abstract class AMQPFederationManagementSupport {
    // Resource names specific to federation resources that exist on the remote end of a broker connection.
 
    /**
-    * Template used to denote federation source instances in the server management registry.
+    * Template used to denote federation target instances in the server management registry.
     */
    public static final String FEDERATION_TARGET_RESOURCE_TEMPLATE = "node.%s.brokerconnection.%s.federation.%s";
 
    /**
-    * Template used to denote federation policy managers created on the source in the server management registry.
+    * Template used to denote federation policy managers created on the target in the server management registry.
     */
    public static final String FEDERATION_TARGET_POLICY_RESOURCE_TEMPLATE = FEDERATION_TARGET_RESOURCE_TEMPLATE + ".policy.%s";
 
    /**
-    * Template used to denote federation consumers on the source in the server management registry. Since policy names
+    * Template used to denote federation consumers on the target in the server management registry. Since policy names
     * are unique on the local broker AMQP federation configuration these names should not collide as each policy will
     * create only one consumer for a given address or queue.
     */
    public static final String FEDERATION_TARGET_CONSUMER_RESOURCE_TEMPLATE = FEDERATION_TARGET_POLICY_RESOURCE_TEMPLATE + ".consumer.%s";
 
    /**
-    * Template used to denote federation producers on the source in the server management registry. Since policy names
+    * Template used to denote federation producers on the target in the server management registry. Since policy names
     * are unique on the local broker AMQP federation configuration these names should not collide as each policy will
     * create only one producer for a given address or queue.
     */
@@ -665,19 +665,19 @@ public abstract class AMQPFederationManagementSupport {
    }
 
    public static String getFederationTargetAddressConsumerResourceName(String remoteNodeId, String brokerConnectionName, String federationName, String policyName, String address) {
-      return String.format(FEDERATION_SOURCE_CONSUMER_RESOURCE_TEMPLATE, brokerConnectionName, federationName, policyName, address);
+      return String.format(FEDERATION_TARGET_CONSUMER_RESOURCE_TEMPLATE, remoteNodeId, brokerConnectionName, federationName, policyName, address);
    }
 
    public static String getFederationTargetQueueConsumerResourceName(String remoteNodeId, String brokerConnectionName, String federationName, String policyName, String fqqn) {
-      return String.format(FEDERATION_SOURCE_CONSUMER_RESOURCE_TEMPLATE, brokerConnectionName, federationName, policyName, fqqn);
+      return String.format(FEDERATION_TARGET_CONSUMER_RESOURCE_TEMPLATE, remoteNodeId, brokerConnectionName, federationName, policyName, fqqn);
    }
 
    public static String getFederationTargetAddressProducerResourceName(String remoteNodeId, String brokerConnectionName, String federationName, String policyName, String address) {
-      return String.format(FEDERATION_SOURCE_PRODUCER_RESOURCE_TEMPLATE, brokerConnectionName, federationName, policyName, address);
+      return String.format(FEDERATION_TARGET_PRODUCER_RESOURCE_TEMPLATE, remoteNodeId, brokerConnectionName, federationName, policyName, address);
    }
 
    public static String getFederationTargetQueueProducerResourceName(String remoteNodeId, String brokerConnectionName, String federationName, String policyName, String fqqn) {
-      return String.format(FEDERATION_SOURCE_PRODUCER_RESOURCE_TEMPLATE, brokerConnectionName, federationName, policyName, fqqn);
+      return String.format(FEDERATION_TARGET_PRODUCER_RESOURCE_TEMPLATE, remoteNodeId, brokerConnectionName, federationName, policyName, fqqn);
    }
 
    public static ObjectName getFederationTargetAddressConsumerObjectName(ManagementService management, String remoteNodeId, String brokerConnection, String federationName, String policyType, String policyName, String address) throws Exception {
