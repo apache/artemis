@@ -102,8 +102,11 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -1984,6 +1987,439 @@ class AMQPFederationManagementTest extends AmqpClientTestSupport {
       }
    }
 
+   @Test
+   @Timeout(20)
+   public void testRemoteBrokerQueueFederationProducersFromDifferentNodesDoNotCollideInManagement() throws Exception {
+      server.start();
+      server.createQueue(QueueConfiguration.of(getTestName()).setRoutingType(RoutingType.ANYCAST)
+                                                             .setAddress(getTestName())
+                                                             .setAutoCreated(false));
+
+      // Two remote brokers can federate with this broker using the same broker connection name and the
+      // same federation and policy names, the management resources created for each of them must remain
+      // scoped to the remote node or one peer can displace or remove the other from management.
+      final String firstNodeId = UUID.randomUUID().toString();
+      final String secondNodeId = UUID.randomUUID().toString();
+      final String brokerConnectionName = getTestName();
+      final String federationName = getTestName();
+      final String policyName = "queue-policy";
+      final String fqqn = getTestName() + "::" + getTestName();
+
+      final String firstPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(firstNodeId, brokerConnectionName, federationName, policyName);
+      final String secondPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(secondNodeId, brokerConnectionName, federationName, policyName);
+      final String firstProducerResourceName = AMQPFederationManagementSupport.getFederationTargetQueueProducerResourceName(firstNodeId, brokerConnectionName, federationName, policyName, fqqn);
+      final String secondProducerResourceName = AMQPFederationManagementSupport.getFederationTargetQueueProducerResourceName(secondNodeId, brokerConnectionName, federationName, policyName, fqqn);
+
+      // Same broker connection, federation, policy and queue but a different remote node so the
+      // resource names used to track each federation producer must not be the same.
+      assertNotEquals(firstProducerResourceName, secondProducerResourceName);
+
+      try (ProtonTestClient firstPeer = new ProtonTestClient();
+           ProtonTestClient secondPeer = new ProtonTestClient()) {
+
+         scriptFederationConnectToRemote(firstPeer, firstNodeId, brokerConnectionName, federationName);
+         scriptFederationConnectToRemote(secondPeer, secondNodeId, brokerConnectionName, federationName);
+
+         firstPeer.connect("localhost", AMQP_PORT);
+         secondPeer.connect("localhost", AMQP_PORT);
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         firstPeer.expectAttach().ofSender().withName(fqqn)
+                  .withOfferedCapabilities(FEDERATION_QUEUE_RECEIVER.toString())
+                  .withSource().withAddress(fqqn);
+
+         // Connect to remote as if the queue had demand and matched our federation policy
+         firstPeer.remoteAttach().ofReceiver()
+                  .withDesiredCapabilities(FEDERATION_QUEUE_RECEIVER.toString())
+                  .withName(fqqn)
+                  .withProperty(FEDERATION_RECEIVER_PRIORITY.toString(), DEFAULT_QUEUE_RECEIVER_PRIORITY_ADJUSTMENT)
+                  .withProperty(FEDERATION_POLICY_NAME.toString(), policyName)
+                  .withSenderSettleModeUnsettled()
+                  .withReceivervSettlesFirst()
+                  .withSource().withDurabilityOfNone()
+                               .withExpiryPolicyOnLinkDetach()
+                               .withAddress(fqqn)
+                               .withCapabilities("queue")
+                               .and()
+                  .withTarget().and()
+                  .now();
+         firstPeer.remoteFlow().withLinkCredit(10).now();
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         secondPeer.expectAttach().ofSender().withName(fqqn)
+                   .withOfferedCapabilities(FEDERATION_QUEUE_RECEIVER.toString())
+                   .withSource().withAddress(fqqn);
+
+         // Connect to remote as if the same queue had demand on the second remote broker as well
+         secondPeer.remoteAttach().ofReceiver()
+                   .withDesiredCapabilities(FEDERATION_QUEUE_RECEIVER.toString())
+                   .withName(fqqn)
+                   .withProperty(FEDERATION_RECEIVER_PRIORITY.toString(), DEFAULT_QUEUE_RECEIVER_PRIORITY_ADJUSTMENT)
+                   .withProperty(FEDERATION_POLICY_NAME.toString(), policyName)
+                   .withSenderSettleModeUnsettled()
+                   .withReceivervSettlesFirst()
+                   .withSource().withDurabilityOfNone()
+                                .withExpiryPolicyOnLinkDetach()
+                                .withAddress(fqqn)
+                                .withCapabilities("queue")
+                                .and()
+                   .withTarget().and()
+                   .now();
+         secondPeer.remoteFlow().withLinkCredit(10).now();
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         // Each remote node should have its own policy and federation producer management resources.
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstPolicyResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondPolicyResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstProducerResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondProducerResourceName) != null, 5_000, 50);
+
+         final AMQPFederationProducerControl firstProducerControl = (AMQPFederationProducerControl)
+            server.getManagementService().getUntypedControl(firstProducerResourceName);
+         final AMQPFederationProducerControl secondProducerControl = (AMQPFederationProducerControl)
+            server.getManagementService().getUntypedControl(secondProducerResourceName);
+
+         assertNotNull(firstProducerControl);
+         assertNotNull(secondProducerControl);
+         assertNotSame(firstProducerControl, secondProducerControl);
+
+         // Drop the first peer, its producer should be removed from management while the remaining
+         // peer's producer must stay visible as it is still actively federating from this broker.
+         firstPeer.expectClose();
+         firstPeer.remoteClose().now();
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         firstPeer.close();
+
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstProducerResourceName) == null, 5_000, 50);
+
+         assertNotNull(server.getManagementService().getUntypedControl(secondProducerResourceName));
+         assertSame(secondProducerControl, server.getManagementService().getUntypedControl(secondProducerResourceName));
+
+         secondPeer.expectClose();
+         secondPeer.remoteClose().now();
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondProducerResourceName) == null, 5_000, 50);
+      }
+   }
+
+   @Test
+   @Timeout(20)
+   public void testRemoteBrokerQueueFederationConsumersFromDifferentNodesDoNotCollideInManagement() throws Exception {
+      server.start();
+
+      // Each remote broker announces the same named queue policy over its own federation control link which
+      // causes this broker to create a federation consumer for the local queue once it has demand, one for
+      // each remote. The management resources they create should never overlap and clobber each other since
+      // the should be scoped to the remote node ID of each broker.
+      final String firstNodeId = UUID.randomUUID().toString();
+      final String secondNodeId = UUID.randomUUID().toString();
+      final String brokerConnectionName = getTestName();
+      final String federationName = getTestName();
+      final String policyName = "queue-policy";
+      final String fqqn = getTestName() + "::" + getTestName();
+
+      final String firstPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(firstNodeId, brokerConnectionName, federationName, policyName);
+      final String secondPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(secondNodeId, brokerConnectionName, federationName, policyName);
+      final String firstConsumerResourceName = AMQPFederationManagementSupport.getFederationTargetQueueConsumerResourceName(firstNodeId, brokerConnectionName, federationName, policyName, fqqn);
+      final String secondConsumerResourceName = AMQPFederationManagementSupport.getFederationTargetQueueConsumerResourceName(secondNodeId, brokerConnectionName, federationName, policyName, fqqn);
+
+      // Same broker connection, federation and policy names and the same local queue so the resource names
+      // used to track each federation consumer must still be distinct.
+      assertNotEquals(firstConsumerResourceName, secondConsumerResourceName);
+
+      try (ProtonTestClient firstPeer = new ProtonTestClient();
+           ProtonTestClient secondPeer = new ProtonTestClient()) {
+
+         scriptFederationConnectToRemote(firstPeer, firstNodeId, brokerConnectionName, federationName);
+         scriptFederationConnectToRemote(secondPeer, secondNodeId, brokerConnectionName, federationName);
+
+         firstPeer.connect("localhost", AMQP_PORT);
+         secondPeer.connect("localhost", AMQP_PORT);
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         firstPeer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendQueuePolicyToRemote(firstPeer, policyName, getTestName());
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         secondPeer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendQueuePolicyToRemote(secondPeer, policyName, getTestName());
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         // Each remote should now have its own federation policy management resource.
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstPolicyResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondPolicyResourceName) != null, 5_000, 50);
+
+         firstPeer.expectAttach().ofReceiver()
+                                 .withDesiredCapability(FEDERATION_QUEUE_RECEIVER.toString())
+                                 .withSource().withAddress(fqqn)
+                                 .and()
+                                 .respondInKind(); // This broker detected demand and created a federation consumer
+         firstPeer.expectFlow().withLinkCredit(AmqpSupport.AMQP_CREDITS_DEFAULT);
+
+         secondPeer.expectAttach().ofReceiver()
+                                  .withDesiredCapability(FEDERATION_QUEUE_RECEIVER.toString())
+                                  .withSource().withAddress(fqqn)
+                                  .and()
+                                  .respondInKind(); // This broker detected demand and created a federation consumer
+         secondPeer.expectFlow().withLinkCredit(AmqpSupport.AMQP_CREDITS_DEFAULT);
+
+         final ConnectionFactory factory = CFUtil.createConnectionFactory("AMQP", "tcp://localhost:" + AMQP_PORT);
+
+         try (Connection connection = factory.createConnection()) {
+            final Session session = connection.createSession(Session.AUTO_ACKNOWLEDGE);
+            session.createConsumer(session.createQueue(getTestName()));
+
+            connection.start();
+
+            // Each remote node should now have its own federation consumer management resource.
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstConsumerResourceName) != null, 5_000, 50);
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondConsumerResourceName) != null, 5_000, 50);
+
+            final AMQPFederationConsumerControl firstConsumerControl = (AMQPFederationConsumerControl)
+               server.getManagementService().getUntypedControl(firstConsumerResourceName);
+            final AMQPFederationConsumerControl secondConsumerControl = (AMQPFederationConsumerControl)
+               server.getManagementService().getUntypedControl(secondConsumerResourceName);
+
+            assertNotNull(firstConsumerControl);
+            assertNotNull(secondConsumerControl);
+            assertNotSame(firstConsumerControl, secondConsumerControl);
+
+            // Drop the first peers connection, its consumer should be removed from management while the
+            // remaining peer's consumer must stay visible as it is still actively federating here.
+            firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+            firstPeer.close();
+
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstConsumerResourceName) == null, 5_000, 50);
+
+            assertNotNull(server.getManagementService().getUntypedControl(secondConsumerResourceName));
+            assertSame(secondConsumerControl, server.getManagementService().getUntypedControl(secondConsumerResourceName));
+
+            secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+            secondPeer.close();
+
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondConsumerResourceName) == null, 5_000, 50);
+         }
+      }
+   }
+
+   @Test
+   @Timeout(20)
+   public void testRemoteBrokerAddressFederationProducersFromDifferentNodesDoNotCollideInManagement() throws Exception {
+      server.start();
+      server.addAddressInfo(new AddressInfo(getTestName()).addRoutingType(RoutingType.MULTICAST));
+
+      // Two remote brokers can demand the same federated address using the same broker connection name and the
+      // same federation and policy names. The management resources they create should never overlap and clobber
+      // each other since the should be scoped to the remote node ID of each broker.
+      final String firstNodeId = UUID.randomUUID().toString();
+      final String secondNodeId = UUID.randomUUID().toString();
+      final String brokerConnectionName = getTestName();
+      final String federationName = getTestName();
+      final String policyName = "address-policy";
+      final String address = getTestName();
+
+      final String firstProducerResourceName = AMQPFederationManagementSupport.getFederationTargetAddressProducerResourceName(firstNodeId, brokerConnectionName, federationName, policyName, address);
+      final String secondProducerResourceName = AMQPFederationManagementSupport.getFederationTargetAddressProducerResourceName(secondNodeId, brokerConnectionName, federationName, policyName, address);
+
+      // Same broker connection, federation, policy and federated address so the resource names used to track
+      // each federation producer must still be distinct.
+      assertNotEquals(firstProducerResourceName, secondProducerResourceName);
+
+      try (ProtonTestClient firstPeer = new ProtonTestClient();
+           ProtonTestClient secondPeer = new ProtonTestClient()) {
+
+         scriptFederationConnectToRemote(firstPeer, firstNodeId, brokerConnectionName, federationName);
+         scriptFederationConnectToRemote(secondPeer, secondNodeId, brokerConnectionName, federationName);
+
+         firstPeer.connect("localhost", AMQP_PORT);
+         secondPeer.connect("localhost", AMQP_PORT);
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         firstPeer.expectAttach().ofSender().withName("firstPeer-address-receiver")
+                                            .withOfferedCapabilities(FEDERATION_ADDRESS_RECEIVER.toString())
+                                            .withSource().withAddress(address);
+
+         // Connect to remote as if the address had demand and matched our federation policy
+         firstPeer.remoteAttach().ofReceiver()
+                                 .withDesiredCapabilities(FEDERATION_ADDRESS_RECEIVER.toString())
+                                 .withName("firstPeer-address-receiver")
+                                 .withProperty(FEDERATION_POLICY_NAME.toString(), policyName)
+                                 .withSenderSettleModeUnsettled()
+                                 .withReceivervSettlesFirst()
+                                 .withSource().withDurabilityOfNone()
+                                              .withExpiryPolicyOnLinkDetach()
+                                              .withAddress(address)
+                                              .withCapabilities("topic")
+                                              .and()
+                                 .withTarget().and()
+                                 .now();
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         secondPeer.expectAttach().ofSender().withName("secondPeer-address-receiver")
+                                             .withOfferedCapabilities(FEDERATION_ADDRESS_RECEIVER.toString())
+                                             .withSource().withAddress(address);
+
+         // Connect to remote as if the address had demand and matched our federation policy
+         secondPeer.remoteAttach().ofReceiver()
+                                  .withDesiredCapabilities(FEDERATION_ADDRESS_RECEIVER.toString())
+                                  .withName("secondPeer-address-receiver")
+                                  .withProperty(FEDERATION_POLICY_NAME.toString(), policyName)
+                                  .withSenderSettleModeUnsettled()
+                                  .withReceivervSettlesFirst()
+                                  .withSource().withDurabilityOfNone()
+                                               .withExpiryPolicyOnLinkDetach()
+                                               .withAddress(address)
+                                               .withCapabilities("topic")
+                                               .and()
+                                  .withTarget().and()
+                                  .now();
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         // Each remote node should now have its own federation producer management resource.
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstProducerResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondProducerResourceName) != null, 5_000, 50);
+
+         final AMQPFederationProducerControl firstProducerControl = (AMQPFederationProducerControl)
+            server.getManagementService().getUntypedControl(firstProducerResourceName);
+         final AMQPFederationProducerControl secondProducerControl = (AMQPFederationProducerControl)
+            server.getManagementService().getUntypedControl(secondProducerResourceName);
+
+         assertNotNull(firstProducerControl);
+         assertNotNull(secondProducerControl);
+         assertNotSame(firstProducerControl, secondProducerControl);
+
+         // Drop the first peers connection, its producer should be removed from management while the
+         // remaining peer's producer must stay visible as it is still actively federating here.
+         firstPeer.close();
+
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstProducerResourceName) == null, 5_000, 50);
+
+         assertNotNull(server.getManagementService().getUntypedControl(secondProducerResourceName));
+         assertSame(secondProducerControl, server.getManagementService().getUntypedControl(secondProducerResourceName));
+
+         secondPeer.close();
+
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondProducerResourceName) == null, 5_000, 50);
+      }
+   }
+
+   @Test
+   @Timeout(20)
+   public void testRemoteBrokerAddressFederationConsumersFromDifferentNodesDoNotCollideInManagement() throws Exception {
+      server.start();
+
+      // Each remote broker announces the same named address policy over its own federation control link which
+      // causes this broker to create a federation consumer for the local address once it has demand, one for
+      // each remote. The management resources they create should never overlap and clobber each other since
+      // the should be scoped to the remote node ID of each broker.
+      final String firstNodeId = UUID.randomUUID().toString();
+      final String secondNodeId = UUID.randomUUID().toString();
+      final String brokerConnectionName = getTestName();
+      final String federationName = getTestName();
+      final String policyName = "address-policy";
+      final String address = getTestName();
+
+      final String firstPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(firstNodeId, brokerConnectionName, federationName, policyName);
+      final String secondPolicyResourceName = AMQPFederationManagementSupport.getFederationTargetPolicyResourceName(secondNodeId, brokerConnectionName, federationName, policyName);
+      final String firstConsumerResourceName = AMQPFederationManagementSupport.getFederationTargetAddressConsumerResourceName(firstNodeId, brokerConnectionName, federationName, policyName, address);
+      final String secondConsumerResourceName = AMQPFederationManagementSupport.getFederationTargetAddressConsumerResourceName(secondNodeId, brokerConnectionName, federationName, policyName, address);
+
+      // Same broker connection, federation and policy names and the same federated address so the resource names
+      // used to track each federation consumer must still be distinct.
+      assertNotEquals(firstConsumerResourceName, secondConsumerResourceName);
+
+      try (ProtonTestClient firstPeer = new ProtonTestClient();
+           ProtonTestClient secondPeer = new ProtonTestClient()) {
+
+         scriptFederationConnectToRemote(firstPeer, firstNodeId, brokerConnectionName, federationName);
+         scriptFederationConnectToRemote(secondPeer, secondNodeId, brokerConnectionName, federationName);
+
+         firstPeer.connect("localhost", AMQP_PORT);
+         secondPeer.connect("localhost", AMQP_PORT);
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         firstPeer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendAddressPolicyToRemote(firstPeer, policyName, address);
+
+         firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         secondPeer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendAddressPolicyToRemote(secondPeer, policyName, address);
+
+         secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+         // Each remote should now have its own federation policy management resource.
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstPolicyResourceName) != null, 5_000, 50);
+         Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondPolicyResourceName) != null, 5_000, 50);
+
+         firstPeer.expectAttach().ofReceiver()
+                                 .withDesiredCapability(FEDERATION_ADDRESS_RECEIVER.toString())
+                                 .withSource().withAddress(address)
+                                 .and()
+                                 .respondInKind(); // This broker detected demand and created a federation consumer
+         firstPeer.expectFlow().withLinkCredit(AmqpSupport.AMQP_CREDITS_DEFAULT);
+
+         secondPeer.expectAttach().ofReceiver()
+                                  .withDesiredCapability(FEDERATION_ADDRESS_RECEIVER.toString())
+                                  .withSource().withAddress(address)
+                                  .and()
+                                  .respondInKind(); // This broker detected demand and created a federation consumer
+         secondPeer.expectFlow().withLinkCredit(AmqpSupport.AMQP_CREDITS_DEFAULT);
+
+         final ConnectionFactory factory = CFUtil.createConnectionFactory("AMQP", "tcp://localhost:" + AMQP_PORT);
+
+         try (Connection connection = factory.createConnection()) {
+            final Session session = connection.createSession(Session.AUTO_ACKNOWLEDGE);
+            session.createConsumer(session.createTopic(address));
+
+            connection.start();
+
+            // Each remote node should now have its own federation consumer management resource.
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstConsumerResourceName) != null, 5_000, 50);
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondConsumerResourceName) != null, 5_000, 50);
+
+            final AMQPFederationConsumerControl firstConsumerControl = (AMQPFederationConsumerControl)
+               server.getManagementService().getUntypedControl(firstConsumerResourceName);
+            final AMQPFederationConsumerControl secondConsumerControl = (AMQPFederationConsumerControl)
+               server.getManagementService().getUntypedControl(secondConsumerResourceName);
+
+            assertNotNull(firstConsumerControl);
+            assertNotNull(secondConsumerControl);
+            assertNotSame(firstConsumerControl, secondConsumerControl);
+
+            // Drop the first peers connection, its consumer should be removed from management while the
+            // remaining peer's consumer must stay visible as it is still actively federating here.
+            firstPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+            firstPeer.close();
+
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(firstConsumerResourceName) == null, 5_000, 50);
+
+            assertNotNull(server.getManagementService().getUntypedControl(secondConsumerResourceName));
+            assertSame(secondConsumerControl, server.getManagementService().getUntypedControl(secondConsumerResourceName));
+
+            secondPeer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+            secondPeer.close();
+
+            Wait.assertTrue(() -> server.getManagementService().getUntypedControl(secondConsumerResourceName) == null, 5_000, 50);
+         }
+      }
+   }
+
    // Use this method to script the initial handshake that a broker that is establishing
    // a federation connection with a remote broker instance would perform.
    private void scriptFederationConnectToRemote(ProtonTestClient peer, String nodeId, String brokerConnectionName, String federationName) {
@@ -2027,5 +2463,52 @@ class AMQPFederationManagementTest extends AmqpClientTestSupport {
                          .also()
                          .withOfferedCapability(FEDERATION_CONTROL_LINK.toString());
       peer.expectFlow();
+   }
+
+   // Use this method to script the addition of an address policy by a remote broker that has
+   // established a federation connection with this broker instance.
+   private void sendAddressPolicyToRemote(ProtonTestClient peer, String policyName, String addressMatch) {
+      final Map<String, Object> policyMap = new LinkedHashMap<>();
+
+      policyMap.put(POLICY_NAME, policyName);
+      policyMap.put(MAX_HOPS, 1);
+
+      final List<String> includes = new ArrayList<>();
+      includes.add(addressMatch);
+      policyMap.put(ADDRESS_INCLUDES, includes);
+
+      peer.remoteTransfer().withDeliveryId(0)
+                           .withMessageAnnotations().withAnnotation(OPERATION_TYPE.toString(), ADD_ADDRESS_POLICY)
+                           .also()
+                           .withBody().withValue(policyMap)
+                           .also()
+                           .now();
+   }
+
+   // Use this method to script the addition of a queue policy by a remote broker that has
+   // established a federation connection with this broker instance.
+   private void sendQueuePolicyToRemote(ProtonTestClient peer, String policyName, String queueName) {
+      final Map<String, Object> policyMap = new LinkedHashMap<>();
+
+      policyMap.put(POLICY_NAME, policyName);
+      policyMap.put(QUEUE_INCLUDE_FEDERATED, true);
+      policyMap.put(QUEUE_PRIORITY_ADJUSTMENT, DEFAULT_QUEUE_RECEIVER_PRIORITY_ADJUSTMENT);
+      policyMap.put(AUTO_CREATE, false);
+      policyMap.put(AUTO_DELETE, false);
+      policyMap.put(AUTO_DELETE_DELAY, 0L);
+      policyMap.put(AUTO_DELETE_MSG_COUNT, 0L);
+
+      // Queue policy filters are encoded as a flattened list of address and queue match pairs.
+      final List<String> flattenedIncludes = new ArrayList<>();
+      flattenedIncludes.add("#");
+      flattenedIncludes.add(queueName);
+      policyMap.put(QUEUE_INCLUDES, flattenedIncludes);
+
+      peer.remoteTransfer().withDeliveryId(0)
+                           .withMessageAnnotations().withAnnotation(OPERATION_TYPE.toString(), ADD_QUEUE_POLICY)
+                           .also()
+                           .withBody().withValue(policyMap)
+                           .also()
+                           .now();
    }
 }
