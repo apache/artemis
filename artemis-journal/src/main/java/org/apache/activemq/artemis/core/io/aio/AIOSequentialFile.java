@@ -31,6 +31,9 @@ import org.apache.activemq.artemis.core.io.IOCallback;
 import org.apache.activemq.artemis.core.io.SequentialFile;
 import org.apache.activemq.artemis.core.journal.impl.SimpleWaitIOCallback;
 import org.apache.activemq.artemis.nativo.jlibaio.LibaioFile;
+import org.apache.activemq.artemis.journal.ActiveMQJournalBundle;
+import org.apache.activemq.artemis.utils.ReusableLatch;
+import org.apache.activemq.artemis.utils.SystemPropertyHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +43,10 @@ import org.slf4j.LoggerFactory;
 public class AIOSequentialFile extends AbstractSequentialFile {
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
+
+   // Intentionally undocumented: this timeout should never need tuning. usually callbacks happen in Nanoseconds or milliseconds.
+   // but the system property escape hatch is here just in case.
+   private static final long PENDING_DRAIN_TIMEOUT = Long.parseLong(SystemPropertyHelper.getProperty(AIOSequentialFile.class.getName() + ".pendingDrainTimeout", "ARTEMIS_PENDING_DRAIN_TIMEOUT", "30000"));
 
    private boolean opened = false;
 
@@ -63,6 +70,8 @@ public class AIOSequentialFile extends AbstractSequentialFile {
     * Used to determine the next writing sequence. This is accessed from a single thread (the Poller Thread)
     */
    private long nextReadSequence = 0;
+
+   private final ReusableLatch pendingDrainLatch = new ReusableLatch();
 
    public AIOSequentialFile(final AIOSequentialFileFactory factory,
                             final int bufferSize,
@@ -100,26 +109,34 @@ public class AIOSequentialFile extends AbstractSequentialFile {
    }
 
    @Override
-   public synchronized void close(boolean waitSync, boolean blockOnWait) throws IOException, InterruptedException, ActiveMQException {
-      // a double call on close, should result on it waitingNotPending before another close is called
-      if (!opened) {
-         return;
+   public void close(boolean waitSync, boolean blockOnWait) throws IOException, InterruptedException, ActiveMQException {
+      if (!pendingDrainLatch.await(PENDING_DRAIN_TIMEOUT)) {
+         factory.onIOError(ActiveMQJournalBundle.BUNDLE.aioDrainTimeout(pendingDrainLatch.getCount(), getFileName()), "close of " + getFileName(), this);
       }
 
-      aioFactory.beforeClose();
+      synchronized (this) {
+         if (!opened) {
+            return;
+         }
 
-      super.close();
-      opened = false;
-      this.timedBuffer = null;
+         if (aioFile != null) {
+            if (logger.isTraceEnabled()) {
+               logger.trace("Closing file {}", file, new Exception("trace"));
+            }
+         }
 
-      try {
-         aioFile.close();
-      } catch (Throwable e) {
-         // an exception here would means a double
-         logger.debug("Exeption while closing file", e);
-      } finally {
-         aioFile = null;
-         aioFactory.afterClose();
+         aioFactory.beforeClose();
+
+         super.close();
+         opened = false;
+         this.timedBuffer = null;
+
+         try {
+            aioFile.close();
+         } finally {
+            aioFile = null;
+            aioFactory.afterClose();
+         }
       }
    }
 
@@ -150,6 +167,9 @@ public class AIOSequentialFile extends AbstractSequentialFile {
 
       try {
          aioFile = aioFactory.libaioContext.openFile(getFile(), factory.isDatasync());
+         if (logger.isTraceEnabled()) {
+            logger.trace("opened file {}", getFileName(), new Exception("trace"));
+         }
       } catch (IOException e) {
          logger.error("Error opening file: {}", getFileName());
          factory.onIOError(e, e.getMessage(), this);
@@ -267,11 +287,14 @@ public class AIOSequentialFile extends AbstractSequentialFile {
                                                               ByteBuffer buffer,
                                                               boolean releaseBuffer) {
       AIOSequentialFileFactory.AIOSequentialCallback callback = aioFactory.getCallback();
+      pendingDrainLatch.countUp();
       callback.init(this.nextWritingSequence.getAndIncrement(), originalCallback, aioFile, this, buffer, releaseBuffer);
       return callback;
    }
 
    void done(AIOSequentialFileFactory.AIOSequentialCallback callback) {
+      pendingDrainLatch.countDown();
+
       if (callback.writeSequence == -1) {
          callback.sequentialDone();
       }
