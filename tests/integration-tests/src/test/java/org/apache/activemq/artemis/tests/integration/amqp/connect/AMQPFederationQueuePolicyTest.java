@@ -38,6 +38,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -89,6 +93,7 @@ import org.apache.qpid.protonj2.test.driver.matchers.transport.TransferPayloadCo
 import org.apache.qpid.protonj2.test.driver.matchers.types.EncodedAmqpValueMatcher;
 import org.hamcrest.Matchers;
 import org.jgroups.util.UUID;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.slf4j.Logger;
@@ -6256,6 +6261,104 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
       }
    }
 
+   @Disabled("Test used for debugging but runs far to long for CI jobs")
+   @Test
+   @Timeout(60)
+   public void testPullModeBacklogCheckStopsWhenFederationConsumerIsClosed() throws Exception {
+      // Supply the server with a scheduled pool that records the tasks scheduled by the federation
+      // queue consumer so the pull-mode backlog check rescheduling behaviour can be observed. The
+      // broker does not shut down a supplied pool so the test owns its and it needs to get cleaned up..
+      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool();
+
+      runAfter(scheduledPool::shutdownNow);
+
+      server.getServiceRegistry().setScheduledExecutorService(scheduledPool);
+
+      try (ProtonTestServer peer = new ProtonTestServer()) {
+         peer.expectSASLAnonymousConnect();
+         peer.expectOpen().respond();
+         peer.expectBegin().respond();
+         peer.expectAttach().ofSender()
+                            .withDesiredCapability(FEDERATION_CONTROL_LINK.toString())
+                            .respondInKind();
+         peer.expectAttach().ofReceiver()
+                            .withDesiredCapability(FEDERATION_EVENT_LINK.toString())
+                            .respondInKind();
+         peer.expectFlow().withLinkCredit(10);
+         peer.start();
+
+         final URI remoteURI = peer.getServerURI();
+         logger.info("Test started, peer listening on: {}", remoteURI);
+
+         final AMQPFederationQueuePolicyElement receiveFromQueue = new AMQPFederationQueuePolicyElement();
+         receiveFromQueue.setName("queue-policy");
+         receiveFromQueue.addToIncludes("test", "test");
+
+         final AMQPFederatedBrokerConnectionElement element = new AMQPFederatedBrokerConnectionElement();
+         element.setName(getTestName());
+         element.addLocalQueuePolicy(receiveFromQueue);
+         // Close the federation consumer as soon as local demand goes away, no idle linger.
+         element.addProperty(QUEUE_RECEIVER_IDLE_TIMEOUT, 0);
+
+         final AMQPBrokerConnectConfiguration amqpConnection =
+            new AMQPBrokerConnectConfiguration(
+               getTestName(), "tcp://" + remoteURI.getHost() + ":" + remoteURI.getPort() + "?amqpCredits=0");
+         amqpConnection.setReconnectAttempts(0);// No reconnects
+         amqpConnection.addElement(element);
+
+         server.getConfiguration().addAMQPConnection(amqpConnection);
+         server.start();
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.expectAttach().ofReceiver()
+                            .withDesiredCapability(FEDERATION_QUEUE_RECEIVER.toString())
+                            .respondInKind();
+
+         final ConnectionFactory factory = CFUtil.createConnectionFactory("AMQP", "tcp://localhost:" + AMQP_PORT);
+
+         try (Connection connection = factory.createConnection()) {
+            final Session session = connection.createSession(Session.AUTO_ACKNOWLEDGE);
+            final Queue queue = session.createQueue("test");
+            final MessageProducer producer = session.createProducer(queue);
+
+            // Fill the queue with a backlog that the demand consumer below can never drain due to
+            // its selector, which keeps the pull-mode backlog check rescheduling itself while the
+            // federation connection remains in place.
+            producer.send(session.createMessage());
+            producer.send(session.createMessage());
+
+            // Now create demand on the queue which triggers creation of the federation receiver.
+            final MessageConsumer consumer = session.createConsumer(queue, "specialProp = 1");
+
+            connection.start();
+            producer.close();
+
+            peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+            // Drop anything recorded during link attach such as the one shot link timeout task,
+            // only the backlog check reschedules that come after this point are of interest.
+            scheduledPool.drainRecordedFederationTasks();
+
+            assertNotNull(scheduledPool.nextRecordedFederationTask(15, TimeUnit.SECONDS),
+                          "federation backlog check should keep rescheduling while the consumer is live");
+
+            // Remove the local demand which stops and closes the federation consumer, the local
+            // queue backlog remains either way. After this consumer is closed we expect that the
+            // scheduling of credit check tasks would stop.
+            peer.expectDetach().respond();
+
+            consumer.close();
+
+            peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+
+            scheduledPool.drainRecordedFederationTasks();
+
+            assertNull(scheduledPool.nextRecordedFederationTask(10, TimeUnit.SECONDS),
+                       "federation backlog check must not keep rescheduling once the consumer is closed");
+         }
+      }
+   }
+
    private static void sendQueueAddedEvent(ProtonTestPeer peer, String address, String queue, int handle, int deliveryId) {
       final Map<String, Object> eventMap = new LinkedHashMap<>();
       eventMap.put(REQUESTED_ADDRESS_NAME, address);
@@ -6616,6 +6719,49 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
       @Override
       public boolean shouldCreateFederationConsumerForDivert(Divert divert, org.apache.activemq.artemis.core.server.Queue queue) throws ActiveMQException {
          return shouldCreateConsumerForDivert.apply(divert, queue);
+      }
+   }
+
+   /**
+    * A server scheduled pool that records the tasks scheduled by the federation queue consumer,
+    * such as the pull-mode backlog check reschedules, so tests can observe when that polling
+    * continues or stops. Tasks from other broker subsystems are passed through unrecorded.
+    */
+   private static final class RecordingScheduledPool extends ScheduledThreadPoolExecutor {
+
+      private static final long serialVersionUID = 1L;
+
+      private final BlockingQueue<String> federationTaskNames = new LinkedBlockingQueue<>();
+
+      RecordingScheduledPool() {
+         super(4, runnable -> {
+            final Thread thread = new Thread(runnable, "recording-scheduled-pool");
+            thread.setDaemon(true);
+            return thread;
+         });
+         setRemoveOnCancelPolicy(true);
+      }
+
+      @Override
+      public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+         final String taskClassName = command.getClass().getName();
+         if (taskClassName.contains("AMQPFederationQueueConsumer")) {
+            federationTaskNames.offer(taskClassName);
+         }
+         return super.schedule(command, delay, unit);
+      }
+
+      /**
+       * Waits for the next task scheduled by the federation queue consumer to be recorded.
+       *
+       * @return the recorded task class name, or null if none was scheduled in the timeout.
+       */
+      String nextRecordedFederationTask(long timeout, TimeUnit unit) throws InterruptedException {
+         return federationTaskNames.poll(timeout, unit);
+      }
+
+      void drainRecordedFederationTasks() {
+         federationTaskNames.clear();
       }
    }
 }
