@@ -228,7 +228,9 @@ public class AMQPFederationSource extends AMQPFederation {
       });
 
       try {
-         eventDispatcher.close(false);
+         if (eventDispatcher != null) {
+            eventDispatcher.close(false);
+         }
       } catch (Exception ex) {
          errorCaught.compareAndExchange(null, ex);
       } finally {
@@ -236,7 +238,9 @@ public class AMQPFederationSource extends AMQPFederation {
       }
 
       try {
-         eventProcessor.close(null);
+         if (eventProcessor != null) {
+            eventProcessor.close(null);
+         }
       } catch (Exception ex) {
          errorCaught.compareAndExchange(null, ex);
       } finally {
@@ -244,7 +248,9 @@ public class AMQPFederationSource extends AMQPFederation {
       }
 
       try {
-         controlLink.close(false);
+         if (controlLink != null) {
+            controlLink.close(false);
+         }
       } catch (Exception ex) {
          errorCaught.compareAndExchange(null, ex);
       } finally {
