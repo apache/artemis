@@ -116,11 +116,11 @@ public class AsyncOpenCloseTest extends ActiveMQTestBase {
                });
             }
             blocked.await();
-            logger.debug("Closing");
-            file.close(false, false);
             // even though the callback is blocked, the content of the file should already be good as written
             validateFile(file, writtenByte);
             valve.countDown();
+            logger.debug("Closing");
+            file.close(false, false);
             Wait.assertEquals(0, submit::get, 5000, 10);
 
          }
