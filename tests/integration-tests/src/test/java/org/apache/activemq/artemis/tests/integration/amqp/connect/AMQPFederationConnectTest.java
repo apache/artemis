@@ -41,6 +41,8 @@ import org.apache.activemq.artemis.core.config.amqpBrokerConnectivity.AMQPFedera
 import org.apache.activemq.artemis.core.config.amqpBrokerConnectivity.AMQPFederationQueuePolicyElement;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.Queue;
+import org.apache.activemq.artemis.logs.AssertionLoggerHandler;
+import org.apache.activemq.artemis.protocol.amqp.connect.AMQPBrokerConnection;
 import org.apache.activemq.artemis.protocol.amqp.connect.federation.ActiveMQServerAMQPFederationPlugin;
 import org.apache.activemq.artemis.protocol.amqp.federation.FederationConsumerInfo;
 import org.apache.activemq.artemis.protocol.amqp.proton.AmqpSupport;
@@ -1488,6 +1490,57 @@ public class AMQPFederationConnectTest extends AmqpClientTestSupport {
          server.start();
 
          peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+      }
+   }
+
+   @Test
+   @Timeout(20)
+   public void testConnectionInterruptedBeforeControlLinkEstablishedDoesNotLogFederationError() throws Exception {
+      try (ProtonTestServer peer = new ProtonTestServer()) {
+         peer.expectSASLAnonymousConnect();
+         peer.expectOpen().respond();
+         peer.expectBegin().respond();
+         // Hold response so control and event links are not yet created when we close the connection later
+         peer.expectAttach().ofSender().withDesiredCapability(FEDERATION_CONTROL_LINK.toString());
+         peer.start();
+
+         final URI remoteURI = peer.getServerURI();
+         logger.info("Test started, peer listening on: {}", remoteURI);
+
+         final AMQPFederatedBrokerConnectionElement federationElement = new AMQPFederatedBrokerConnectionElement();
+         federationElement.setName(getTestName());
+
+         final AMQPBrokerConnectConfiguration amqpConnection =
+            new AMQPBrokerConnectConfiguration(getTestName(), "tcp://" + remoteURI.getHost() + ":" + remoteURI.getPort());
+         amqpConnection.setReconnectAttempts(1);
+         amqpConnection.setRetryInterval(20);
+         amqpConnection.addElement(federationElement);
+
+         server.getConfiguration().addAMQPConnection(amqpConnection);
+
+         // The broker connection reports a federation tear down error at debug level on its own
+         // logger, enable that level and capture the output so the error can be observed.
+         final String connectionLogger = AMQPBrokerConnection.class.getName();
+         final AssertionLoggerHandler.LogLevel previousLevel =
+            AssertionLoggerHandler.setLevel(connectionLogger, AssertionLoggerHandler.LogLevel.DEBUG);
+
+         try (AssertionLoggerHandler loggerHandler = new AssertionLoggerHandler()) {
+            server.start();
+
+            // Drop the connection after the scripted connection sequence and let reconnect attempts
+            // to run their course and eventually stop and log the failure
+            peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+            peer.close();
+
+            // This is the final log once reconnection attempts are exhausted and no more will occur
+            Wait.assertTrue(() -> loggerHandler.findText("Could not re-establish AMQP Server Connection"), 10_000, 50);
+
+            // We should not be logging debug traces about errors on shutdown in this case
+            assertFalse(loggerHandler.findText("threw an error on stop before connection attempt"),
+                        "federation interrupted before its control link was created should not report a tear down error");
+         } finally {
+            AssertionLoggerHandler.setLevel(connectionLogger, previousLevel);
+         }
       }
    }
 
