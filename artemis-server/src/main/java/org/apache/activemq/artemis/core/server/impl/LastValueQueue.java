@@ -72,7 +72,7 @@ public class LastValueQueue extends QueueImpl {
    public synchronized void addTail(final MessageReference ref, final boolean direct) {
       if (!scheduleIfPossible(ref)) {
          trackLastValue(ref);
-         super.addTail(ref, isNonDestructive() ? false : direct);
+         super.addTail(ref, false);
       }
    }
 
