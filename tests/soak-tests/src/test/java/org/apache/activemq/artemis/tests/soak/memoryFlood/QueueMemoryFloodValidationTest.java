@@ -42,6 +42,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -87,9 +88,14 @@ public class QueueMemoryFloodValidationTest extends SoakTestBase {
       sendMessages(factory);
 
       SimpleManagement simpleManagement = new SimpleManagement("tcp://localhost:61616", null, null);
-      simpleManagement.simpleManagementInt(ResourceNames.QUEUE + QUEUE_NAME, "changeMessagesPriority", "", (int)3);
 
       File logLocation = new File(serverLocation, "log/artemis.log");
+
+      // this will scan everything but won't change anything. It should not affect the broker's memory
+      assertEquals(0, simpleManagement.simpleManagementInt(ResourceNames.QUEUE + QUEUE_NAME, "changeMessagesPriority", "i=-1000", (int)9));
+      assertFalse(FileUtil.find(logLocation, l -> l.contains("AMQ224162")), "Expected AMQ224158 warning log message from ActiveMQServerLogger.preventQueueManagementToFloodMemory");
+
+      simpleManagement.simpleManagementInt(ResourceNames.QUEUE + QUEUE_NAME, "changeMessagesPriority", "", (int)3);
       assertTrue(FileUtil.find(logLocation, l -> l.contains("AMQ224162")), "Expected AMQ224158 warning log message from ActiveMQServerLogger.preventQueueManagementToFloodMemory");
 
       Wait.assertEquals(MESSAGE_COUNT, () -> simpleManagement.getMessageCountOnQueue(QUEUE_NAME), 5000, 100);

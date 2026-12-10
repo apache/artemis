@@ -270,9 +270,13 @@ public final class PageSubscriptionImpl implements PageSubscription {
 
    @Override
    public void onPageModeCleared(Transaction tx) throws Exception {
-      // this could be null on testcases
-      counter.delete(tx);
-      this.empty = true;
+      if (!this.empty) {
+         this.empty = true;
+         // this could be null on testcases
+         if (counter != null) {
+            counter.delete(tx);
+         }
+      }
    }
 
    /**
@@ -1481,6 +1485,26 @@ public final class PageSubscriptionImpl implements PageSubscription {
             }
          }
          return delivery;
+      }
+
+      @Override
+      public synchronized void setPosition(PagePosition position) {
+         cachedNext = null;
+         currentDelivery = null;
+         lastDelivery = null;
+         initPage(position.getPageNr());
+      }
+
+      @Override
+      public synchronized PagePosition getPosition() {
+         if (currentPage == null) {
+            return null;
+         }
+         PagedReference ref = cachedNext != null ? cachedNext : currentDelivery;
+         if (ref != null) {
+            return ref.getPagedMessage().newPositionObject();
+         }
+         return new PagePositionImpl(currentPage.getPageId(), 0);
       }
 
       @Override

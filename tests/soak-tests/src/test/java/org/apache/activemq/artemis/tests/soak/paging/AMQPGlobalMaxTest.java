@@ -63,7 +63,7 @@ public class AMQPGlobalMaxTest extends SoakTestBase {
 
    volatile String memoryUsed;
    volatile long highestMemoryUsed;
-   volatile boolean hasOME = false;
+   volatile boolean hasErrors = false;
 
    private Process server;
 
@@ -145,7 +145,7 @@ public class AMQPGlobalMaxTest extends SoakTestBase {
 
          if (s.contains("OutOfMemoryError")) {
             logger.info(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OME!!!");
-            AMQPGlobalMaxTest.this.hasOME = true;
+            AMQPGlobalMaxTest.this.hasErrors = true;
          }
       });
    }
@@ -220,21 +220,21 @@ public class AMQPGlobalMaxTest extends SoakTestBase {
          }
       });
 
-      Wait.waitFor(() -> latchDone.await(1, TimeUnit.SECONDS) || hasOME, timeoutMilliseconds, 100);
+      Wait.waitFor(() -> latchDone.await(1, TimeUnit.SECONDS) || hasErrors, timeoutMilliseconds, 100);
 
       if (errors.get() != 0) {
          logger.info("The client had an error, probably because the server is going slow as it's close to OME. We are assuming the expected OME from the test");
-         hasOME = true; // we will assume the server was slow and the client failed badly
+         hasErrors = true; // we will assume the server was slow and the client failed badly
       }
 
-      if (hasOME) {
+      if (hasErrors) {
          assertTrue(lastMessageSent > 0);
          long allocatedBytes = parseMemoryToBytes(memoryUsed);
          long initialBytes = parseMemoryToBytes(initialMemory);
          long finalMemory = allocatedBytes - initialBytes;
          long avgSizeUsed = finalMemory / lastMessageSent;
          if (!expectOME) {
-            Assertions.fail("OME on broker. Current memory = " + memoryUsed + ", with " + lastMessageSent + " messages sent, possible AVG for each message is " + (finalMemory / lastMessageSent) + " while initial estimate advertised by AMQPMessage is " + avgSizeFirstEstimate);
+            Assertions.fail("Failure on client, perhaps broker OME. Current memory = " + memoryUsed + ", with " + lastMessageSent + " messages sent, possible AVG for each message is " + (finalMemory / lastMessageSent) + " while initial estimate advertised by AMQPMessage is " + avgSizeFirstEstimate);
          }
          assertTrue(avgSizeFirstEstimate >= avgSizeUsed, "Estimated message size is below actually used. First estimate = " + avgSizeFirstEstimate + " supposed to be >= " + avgSizeUsed);
          logger.info("Original AVG Size estimate: {}, actual AVG after OME: {}", avgSizeFirstEstimate, avgSizeUsed);
