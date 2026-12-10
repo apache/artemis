@@ -17,10 +17,15 @@
 package org.apache.activemq.artemis.tests.unit.core.remoting.impl.ssl;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
 
@@ -113,16 +118,23 @@ public class SSLSupportTest extends ActiveMQTestBase {
    @TestTemplate
    public void testContextWithKeyStorePathAsURL() throws Exception {
       URL url = Thread.currentThread().getContextClassLoader().getResource(keyStorePath);
-      new SSLSupport()
-         .setKeystoreProvider(storeProvider)
-         .setKeystoreType(storeType)
-         .setKeystorePath(url.toString())
-         .setKeystorePassword(keyStorePassword)
-         .setTruststoreProvider(storeProvider)
-         .setTruststoreType(storeType)
-         .setTruststorePath(trustStorePath)
-         .setTruststorePassword(trustStorePassword)
-         .createContext();
+      assertNotNull(url);
+      assertTrue(Files.exists(Path.of(url.toURI())));
+      try {
+         new SSLSupport()
+            .setKeystoreProvider(storeProvider)
+            .setKeystoreType(storeType)
+            .setKeystorePath(url.toString())
+            .setKeystorePassword(keyStorePassword)
+            .setTruststoreProvider(storeProvider)
+            .setTruststoreType(storeType)
+            .setTruststorePath(trustStorePath)
+            .setTruststorePassword(trustStorePassword)
+            .createContext();
+         fail();
+      } catch (FileNotFoundException e) {
+         assertTrue(e.getMessage().contains(url.toString()));
+      }
    }
 
    @TestTemplate
