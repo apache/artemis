@@ -16,6 +16,7 @@
  */
 package org.apache.activemq.artemis.core.server.impl;
 
+import org.apache.activemq.artemis.core.paging.cursor.PageIterator;
 import org.apache.activemq.artemis.core.server.Queue;
 
 public class QueueImplTestAccessor {
@@ -24,4 +25,7 @@ public class QueueImplTestAccessor {
       return ((QueueImpl)queue).queueMemorySize.getSize();
    }
 
+   public static PageIterator getPageIterator(QueueImpl queue) {
+      return queue.pageIterator;
+   }
 }
