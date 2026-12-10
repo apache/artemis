@@ -113,16 +113,20 @@ public class SSLSupportTest extends ActiveMQTestBase {
    @TestTemplate
    public void testContextWithKeyStorePathAsURL() throws Exception {
       URL url = Thread.currentThread().getContextClassLoader().getResource(keyStorePath);
-      new SSLSupport()
-         .setKeystoreProvider(storeProvider)
-         .setKeystoreType(storeType)
-         .setKeystorePath(url.toString())
-         .setKeystorePassword(keyStorePassword)
-         .setTruststoreProvider(storeProvider)
-         .setTruststoreType(storeType)
-         .setTruststorePath(trustStorePath)
-         .setTruststorePassword(trustStorePassword)
-         .createContext();
+      try {
+         new SSLSupport()
+            .setKeystoreProvider(storeProvider)
+            .setKeystoreType(storeType)
+            .setKeystorePath(url.toString())
+            .setKeystorePassword(keyStorePassword)
+            .setTruststoreProvider(storeProvider)
+            .setTruststoreType(storeType)
+            .setTruststorePath(trustStorePath)
+            .setTruststorePassword(trustStorePassword)
+            .createContext();
+         fail();
+      } catch (Exception e) {
+      }
    }
 
    @TestTemplate
