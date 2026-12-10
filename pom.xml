@@ -1147,15 +1147,16 @@
 
    <!--
      un comment this session here to validate repository releases.
+     -->
      <repositories>
       <repository>
          <id>release validation</id>
-         <name>Maven 1.0.0 release</name>
+         <name>Artemis Native 3.0.0 staging</name>
          <layout>default</layout>
-         <url>https://repository.apache.org/content/repositories/orgapacheactivemq-XXXX</url>
+         <url>https://repository.apache.org/content/repositories/orgapacheartemis-1022</url>
          <snapshots>
             <enabled>false</enabled>
          </snapshots>
       </repository>
-   </repositories> -->
+   </repositories>
 </project>
