@@ -403,8 +403,11 @@ public class AMQPBridgeFromQueueReceiver extends AMQPBridgeReceiver {
       }
 
       private void checkForNoBacklogOnQueue() {
-         // Once closed or stopped the receiver should not continue to schedule any more checks.
+         // Once closed or stopped the receiver should not continue to schedule any more checks, and the
+         // in progress gate must be released here or a restart of this receiver can never ask for credit.
          if (!isStarted() || receiver.getLocalState() != EndpointState.ACTIVE) {
+            lastBacklogCheckDelay = 0;
+            creditTopUpInProgress.set(false);
             return;
          }
 
@@ -427,13 +430,13 @@ public class AMQPBridgeFromQueueReceiver extends AMQPBridgeReceiver {
 
          try {
             if (!isStarted() || receiver.getLocalState() != EndpointState.ACTIVE) {
-               return; // Closed before this was triggered.
+               return; // Closed or stopped before this was triggered.
             }
 
             receiver.flow(configuration.getPullReceiverBatchSize());
             connection.instantFlush();
-            lastBacklogCheckDelay = 0;
          } finally {
+            lastBacklogCheckDelay = 0;
             creditTopUpInProgress.set(false);
          }
       }
