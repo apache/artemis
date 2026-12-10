@@ -433,8 +433,11 @@ public final class AMQPFederationQueueConsumer extends AMQPFederationConsumer {
       }
 
       private void checkForNoBacklogOnQueue() {
-         // Once closed or stopped the receiver should not continue to schedule any more checks.
+         // Once closed or stopped the receiver should not continue to schedule any more checks, and the
+         // in progress gate must be released here or a restart of this receiver can never ask for credit.
          if (!isStarted() || receiver.getLocalState() != EndpointState.ACTIVE) {
+            lastBacklogCheckDelay = 0;
+            creditTopUpInProgress.set(false);
             return;
          }
 
@@ -462,8 +465,8 @@ public final class AMQPFederationQueueConsumer extends AMQPFederationConsumer {
 
             receiver.flow(configuration.getPullReceiverBatchSize());
             connection.instantFlush();
-            lastBacklogCheckDelay = 0;
          } finally {
+            lastBacklogCheckDelay = 0;
             creditTopUpInProgress.set(false);
          }
       }
