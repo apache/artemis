@@ -1484,6 +1484,14 @@ public final class PageSubscriptionImpl implements PageSubscription {
       }
 
       @Override
+      public synchronized void setPosition(PagePosition position) {
+         cachedNext = null;
+         currentDelivery = null;
+         lastDelivery = null;
+         initPage(position.getPageNr());
+      }
+
+      @Override
       public void close() {
          Page toClose = currentPage;
          if (toClose != null) {

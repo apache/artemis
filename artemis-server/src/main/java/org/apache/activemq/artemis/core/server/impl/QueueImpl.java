@@ -2037,12 +2037,6 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
       };
    }
 
-   private int iterQueue(final String operationName,
-                         final int flushLimit,
-                         final Filter filter1,
-                         QueueIterateAction messageAction) throws Exception {
-      return iterQueue(operationName, flushLimit, filter1, messageAction, true);
-   }
    /**
     * This is a generic method for any method interacting on the Queue to move or delete messages Instead of duplicate
     * the feature we created an abstract class where you pass the logic for each message.
@@ -2050,8 +2044,10 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
    private int iterQueue(final String operationName,
                          final int flushLimit,
                          final Filter filter1,
-                         QueueIterateAction messageAction,
-                         boolean separatePageIterator) throws Exception {
+                         QueueIterateAction messageAction) throws Exception {
+      if (logger.isTraceEnabled()) {
+         logger.trace("iterQueue operation={} queue={} flushLimit={} filter={}", operationName, getName(), flushLimit, filter1, new Exception("trace"));
+      }
       int count = 0;
       int txCount = 0;
 
@@ -2085,8 +2081,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                      if (messageAction.actMessage(tx, ref)) {
                         iter.remove();
                         refRemoved(ref);
-                        if (logger.isTraceEnabled()) {
-                           logger.trace("{} matched act=true on reference {}, during queue iteration", count, ref);
+                        if (logger.isDebugEnabled()) {
+                           logger.debug("{} matched act=true on reference {}, during queue iteration", count, ref);
                         }
                      } else {
                         if (logger.isTraceEnabled()) {
@@ -2130,60 +2126,50 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
          }
 
          if (pageIterator != null) {
-            PageIterator theIterator;
-            if (separatePageIterator) {
-               theIterator = pageSubscription.iterator();
-            } else {
-               theIterator = pageIterator;
+            PagePosition resetPosition = null;
+
+            while (pageIterator.hasNext() && !messageAction.expectedHitsReached(count)) {
+               PagedReference reference = pageIterator.next();
+               boolean matched = messageAction.match(reference);
+               boolean acted = false;
+
+               if (matched) {
+                  acted = messageAction.actMessage(tx, reference);
+               }
+
+               if (logger.isTraceEnabled()) {
+                  logger.trace("{} matched={} act={} on reference {}, during queue iteration", count, matched, acted, reference);
+               }
+
+               if (acted) {
+                  pageIterator.remove();
+               } else if (matched && messageAction.addTailOnPagedRead()) {
+                  pageIterator.remove();
+                  addTail(reference, false);
+                  if (!needsDepage()) {
+                     ActiveMQServerLogger.LOGGER.preventQueueManagementToFloodMemory(operationName, String.valueOf(QueueImpl.this.getName()));
+                     break;
+                  }
+               } else {
+                  if (resetPosition == null) {
+                     resetPosition = reference.getPagedMessage().newPositionObject();
+                  }
+               }
+
+               if (matched) {
+                  txCount++;
+                  count++;
+               }
+
+               if (txCount > 0 && txCount % flushLimit == 0) {
+                  tx.commit();
+                  tx = new TransactionImpl(storageManager);
+                  txCount = 0;
+               }
             }
 
-            try {
-               while (theIterator.hasNext() && !messageAction.expectedHitsReached(count)) {
-                  PagedReference reference = theIterator.next();
-                  boolean matched = messageAction.match(reference);
-                  boolean acted = false;
-
-                  if (matched) {
-                     acted = messageAction.actMessage(tx, reference);
-                  }
-
-                  if (logger.isTraceEnabled()) {
-                     logger.trace("{} matched={} act={} on reference {}, during queue iteration", count, matched, acted, reference);
-                  }
-
-                  if (separatePageIterator) {
-                     if (acted) {
-                        theIterator.remove();
-                     }
-                  } else {
-                     theIterator.remove();
-
-                     if (!acted) {
-                        // Put non-matching or non-acted messages back to the queue tail
-                        addTail(reference, false);
-                        if (!needsDepage()) {
-                           ActiveMQServerLogger.LOGGER.preventQueueManagementToFloodMemory(operationName, String.valueOf(QueueImpl.this.getName()));
-                           break;
-                        }
-                     }
-                  }
-
-                  if (matched) {
-                     txCount++;
-                     count++;
-                  }
-
-                  if (txCount > 0 && txCount % flushLimit == 0) {
-                     tx.commit();
-                     tx = new TransactionImpl(storageManager);
-                     txCount = 0;
-                  }
-               }
-
-            } finally {
-               if (separatePageIterator) {
-                  theIterator.close();
-               }
+            if (resetPosition != null) {
+               pageIterator.setPosition(resetPosition);
             }
          }
 
@@ -2672,10 +2658,6 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
    @Override
    public boolean changeReferencePriority(final long messageID, final byte newPriority) throws Exception {
 
-      // changeReferences is changing the message directly in the queue.
-      // For that reason, iterQueue here needs to act as if it's depaging messages,
-      // and thus it needs to use the same iterator from depaging and keep the message at the tail of the
-      // queue after being read.
       return iterQueue("changeReferencePriority", DEFAULT_FLUSH_LIMIT, null, new QueueIterateAction(messageID) {
 
          @Override
@@ -2684,17 +2666,18 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
             return false;
          }
 
-      }, false) == 1;
+         @Override
+         public boolean addTailOnPagedRead() {
+            return true;
+         }
+
+      }) == 1;
 
    }
 
    @Override
    public int changeReferencesPriority(final Filter filter, final byte newPriority) throws Exception {
 
-      // changeReferences is changing the message directly in the queue.
-      // For that reason, iterQueue here needs to act as if it's depaging messages,
-      // and thus it needs to use the same iterator from depaging and keep the message at the tail of the
-      // queue after being read.
       return iterQueue("changeReferencesPriority", DEFAULT_FLUSH_LIMIT, filter, new QueueIterateAction() {
 
          @Override
@@ -2703,7 +2686,12 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
             return false;
          }
 
-      }, false);
+         @Override
+         public boolean addTailOnPagedRead() {
+            return true;
+         }
+
+      });
 
    }
 
@@ -4338,6 +4326,15 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
       public boolean match(MessageReference ref) {
          return match.test(ref);
+      }
+
+      /**
+       * When true, matched paged messages are removed from the page and
+       * re-added to the queue via addTail. Used by changePriority so the
+       * updated priority takes effect on paged messages.
+       */
+      public boolean addTailOnPagedRead() {
+         return false;
       }
 
    }

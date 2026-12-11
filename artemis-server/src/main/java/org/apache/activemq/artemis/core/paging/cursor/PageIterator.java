@@ -29,4 +29,11 @@ public interface PageIterator extends LinkedListIterator<PagedReference> {
    void redeliver(PagedReference reference);
 
    NextResult tryNext();
+
+   /**
+    * Rewind the iterator to the given page position so that subsequent calls
+    * to {@link #next()} will re-read from that point. Already-acked or
+    * already-removed messages will be skipped naturally.
+    */
+   void setPosition(PagePosition position);
 }
