@@ -62,7 +62,7 @@ public class MQTTConnectionManager {
          String authenticationMethod = MQTTUtil.getProperty(String.class, connect.variableHeader().properties(), AUTHENTICATION_METHOD);
 
          if (authenticationMethod != null) {
-            session.getProtocolHandler().sendConnack(MQTTReasonCodes.BAD_AUTHENTICATION_METHOD);
+            session.getProtocolHandler().sendConnackFailure(MQTTReasonCodes.BAD_AUTHENTICATION_METHOD);
             disconnect(true);
             return;
          }
@@ -135,17 +135,7 @@ public class MQTTConnectionManager {
          session.getStateManager().storeDurableState(sessionState);
       }
 
-      session.getConnection().setConnected(true);
-      session.getProtocolHandler().sendConnack(MQTTReasonCodes.SUCCESS, sessionPresent && !cleanStart, connackProperties);
-      // [MQTT-3.2.0-1] the CONNACK is sent via IO callback so the session should be started the same way to avoid a race
-      session.getProtocolHandler().runAfterStorageOperations(() -> {
-         try {
-            session.start();
-         } catch (Exception e) {
-            MQTTLogger.LOGGER.errorDisconnectingClient(e);
-            disconnect(true);
-         }
-      });
+      session.getProtocolHandler().sendConnackSuccess(sessionPresent && !cleanStart, connackProperties);
    }
 
    private MqttProperties getConnackProperties() {
