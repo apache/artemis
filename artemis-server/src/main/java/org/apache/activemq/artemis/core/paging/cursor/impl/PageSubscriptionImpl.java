@@ -1203,11 +1203,12 @@ public final class PageSubscriptionImpl implements PageSubscription {
       private LinkedListIterator<PagedMessage> currentPageIterator;
 
       /*
-       * The cursor info of currentPage, taken when the page is opened, or null if the page was already deleted. Once
-       * every message on a page is acked the page is deleted and its info dropped from consumedPages. A management
-       * operation acking with its own iterator can finish pages this iterator has not read yet, or is still reading.
-       * Looking the info up again would then create an empty one that knows nothing about those acks, and the messages
-       * would be delivered and acked a second time. The dropped info still knows them, and a deleted page is skipped.
+       * The cursor info of currentPage, taken when its first message is read, or null before that. Once every message on
+       * a page is acked the page is deleted and its info dropped from consumedPages. A management operation acking with
+       * its own iterator can finish pages this iterator has not read yet, or is still reading. Looking the info up again
+       * would then create an empty one that knows nothing about those acks, and the messages would be delivered and
+       * acked a second time. The dropped info still knows them, and a deleted page is skipped. The info is not taken
+       * when the page is opened, as an info on an empty page, such as the current page, would let cleanup delete it.
        */
       private PageCursorInfo currentPageInfo;
 
@@ -1237,7 +1238,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
                currentPageIterator.close();
             }
             currentPage = pageStore.usePage(page);
-            currentPageInfo = getPageInfoToRead(page);
+            currentPageInfo = null;
             if (logger.isTraceEnabled()) {
                logger.trace("CursorIterator: getting page {} which will contain {}", page, currentPage.getNumberOfMessages());
             }
@@ -1419,10 +1420,16 @@ public final class PageSubscriptionImpl implements PageSubscription {
       private PagedReference internalGetNext() {
          for (;;) {
             assert currentPageIterator != null : "currentPageIterator is null";
-            PagedMessage message = currentPageInfo != null && currentPageIterator.hasNext() ? currentPageIterator.next() : null;
+            PagedMessage message = currentPageIterator.hasNext() ? currentPageIterator.next() : null;
             logger.trace("CursorIterator::internalGetNext:: new reference {}", message);
             if (message != null) {
-               return cursorProvider.newReference(message, PageSubscriptionImpl.this);
+               if (currentPageInfo == null) {
+                  currentPageInfo = getPageInfoToRead(message.getPageNumber());
+               }
+               if (currentPageInfo != null) {
+                  return cursorProvider.newReference(message, PageSubscriptionImpl.this);
+               }
+               // the page was deleted, so every message on it was acked: move to the next page
             }
 
             if (logger.isTraceEnabled()) {
