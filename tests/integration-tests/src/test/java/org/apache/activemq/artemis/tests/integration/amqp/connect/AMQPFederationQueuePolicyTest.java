@@ -38,11 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -6269,7 +6265,7 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
       // Supply the server with a scheduled pool that records the tasks scheduled by the federation
       // queue consumer so the pull-mode backlog check rescheduling behaviour can be observed. The
       // broker does not shut down a supplied pool so the test owns its and it needs to get cleaned up..
-      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool();
+      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool("AMQPFederationQueueConsumer");
 
       runAfter(scheduledPool::shutdownNow);
 
@@ -6338,9 +6334,9 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
 
             // Drop anything recorded during link attach such as the one shot link timeout task,
             // only the backlog check reschedules that come after this point are of interest.
-            scheduledPool.drainRecordedFederationTasks();
+            scheduledPool.drainRecordedTasks();
 
-            assertNotNull(scheduledPool.nextRecordedFederationTask(15, TimeUnit.SECONDS),
+            assertNotNull(scheduledPool.nextRecordedTaskName(15, TimeUnit.SECONDS),
                           "federation backlog check should keep rescheduling while the consumer is live");
 
             // Remove the local demand which stops and closes the federation consumer, the local
@@ -6352,9 +6348,9 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
 
             peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
 
-            scheduledPool.drainRecordedFederationTasks();
+            scheduledPool.drainRecordedTasks();
 
-            assertNull(scheduledPool.nextRecordedFederationTask(10, TimeUnit.SECONDS),
+            assertNull(scheduledPool.nextRecordedTaskName(10, TimeUnit.SECONDS),
                        "federation backlog check must not keep rescheduling once the consumer is closed");
          }
       }
@@ -6367,7 +6363,7 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
       // queue consumer so the pull-mode backlog check can be tracked as the consumer is moved
       // through a stop and restart cycle. The broker does not shut down a supplied pool so the test
       // owns its and it needs to get cleaned up.
-      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool();
+      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool("AMQPFederationQueueConsumer");
 
       runAfter(scheduledPool::shutdownNow);
 
@@ -6448,7 +6444,7 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
 
             // Drop anything recorded during link attach such as the one shot link timeout task,
             // only the backlog check reschedules that come after this point are of interest.
-            scheduledPool.drainRecordedFederationTasks();
+            scheduledPool.drainRecordedTasks();
 
             // Remove the local demand which stops the federation consumer while a backlog check is
             // still pending, the link is held by the configured idle timeout awaiting new demand.
@@ -6458,7 +6454,7 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
             // the credit top up state of this consumer stuck for the rest of its life. A check that
             // runs before it can reschedule itself does not get recorded, that one hit the stopped
             // consumer as soon as it ran which is the same outcome for what follows here.
-            final CountDownLatch backlogCheckCompleted = scheduledPool.nextRecordedFederationTaskCompletion(2, TimeUnit.SECONDS);
+            final CountDownLatch backlogCheckCompleted = scheduledPool.nextRecordedTaskCompletion(2, TimeUnit.SECONDS);
             if (backlogCheckCompleted != null) {
                assertTrue(backlogCheckCompleted.await(10, TimeUnit.SECONDS), "scheduled backlog check should have run");
             }
@@ -6873,82 +6869,6 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
       @Override
       public boolean shouldCreateFederationConsumerForDivert(Divert divert, org.apache.activemq.artemis.core.server.Queue queue) throws ActiveMQException {
          return shouldCreateConsumerForDivert.apply(divert, queue);
-      }
-   }
-
-   /**
-    * A server scheduled pool that records the tasks scheduled by the federation queue consumer,
-    * such as the pull-mode backlog check reschedules, so tests can observe when that polling
-    * continues or stops. Tasks from other broker subsystems are passed through unrecorded.
-    */
-   private static final class RecordingScheduledPool extends ScheduledThreadPoolExecutor {
-
-      private static final long serialVersionUID = 1L;
-
-      private final BlockingQueue<String> federationTaskNames = new LinkedBlockingQueue<>();
-      private final BlockingQueue<CountDownLatch> federationTaskCompletions = new LinkedBlockingQueue<>();
-
-      RecordingScheduledPool() {
-         super(4, runnable -> {
-            final Thread thread = new Thread(runnable, "recording-scheduled-pool");
-            thread.setDaemon(true);
-            return thread;
-         });
-         setRemoveOnCancelPolicy(true);
-      }
-
-      @Override
-      public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-         final String taskClassName = command.getClass().getName();
-         if (taskClassName.contains("AMQPFederationQueueConsumer")) {
-            federationTaskNames.offer(taskClassName);
-
-            final CountDownLatch taskCompleted = new CountDownLatch(1);
-            federationTaskCompletions.offer(taskCompleted);
-
-            return super.schedule(() -> {
-               try {
-                  command.run();
-               } finally {
-                  taskCompleted.countDown();
-               }
-            }, delay, unit);
-         }
-
-         return super.schedule(command, delay, unit);
-      }
-
-      /**
-       * Waits for the next task scheduled by the federation queue consumer to be recorded.
-       *
-       * @return the recorded task class name, or null if none was scheduled in the timeout.
-       */
-      String nextRecordedFederationTask(long timeout, TimeUnit unit) throws InterruptedException {
-         final String taskName = federationTaskNames.poll(timeout, unit);
-         if (taskName != null) {
-            // Keep the recorded completions in step with the recorded task names.
-            federationTaskCompletions.poll();
-         }
-         return taskName;
-      }
-
-      /**
-       * Waits for the next task scheduled by the federation queue consumer to be recorded and returns
-       * the {@link CountDownLatch} that is tripped once that scheduled task has run.
-       *
-       * @return the completion latch of the recorded task, or null if none was scheduled in the timeout.
-       */
-      CountDownLatch nextRecordedFederationTaskCompletion(long timeout, TimeUnit unit) throws InterruptedException {
-         if (federationTaskNames.poll(timeout, unit) != null) {
-            return federationTaskCompletions.poll();
-         }
-
-         return null;
-      }
-
-      void drainRecordedFederationTasks() {
-         federationTaskNames.clear();
-         federationTaskCompletions.clear();
       }
    }
 }

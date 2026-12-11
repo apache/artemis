@@ -51,11 +51,7 @@ import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import javax.jms.Connection;
@@ -4088,7 +4084,7 @@ public class AMQPBridgeFromQueueTest extends AmqpClientTestSupport {
       // receiver so the pull-mode backlog check can be tracked as the receiver is moved through a
       // stop and restart cycle. The broker does not shut down a supplied pool so the test owns its
       // and it needs to get cleaned up.
-      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool();
+      final RecordingScheduledPool scheduledPool = new RecordingScheduledPool("AMQPBridgeFromQueueReceiver");
 
       runAfter(scheduledPool::shutdownNow);
 
@@ -4160,7 +4156,7 @@ public class AMQPBridgeFromQueueTest extends AmqpClientTestSupport {
 
             // Drop anything recorded during link attach such as the one shot link timeout task,
             // only the backlog check reschedules that come after this point are of interest.
-            scheduledPool.drainRecordedBridgeTasks();
+            scheduledPool.drainRecordedTasks();
 
             // Remove the local demand which stops the bridge receiver while a backlog check is
             // still pending, the link is held by the configured idle timeout awaiting new demand.
@@ -4170,7 +4166,7 @@ public class AMQPBridgeFromQueueTest extends AmqpClientTestSupport {
             // the credit top up state of this receiver stuck for the rest of its life. A check that
             // runs before it can reschedule itself does not get recorded, that one hit the stopped
             // receiver as soon as it ran which is the same outcome for what follows here.
-            final CountDownLatch backlogCheckCompleted = scheduledPool.nextRecordedBridgeTaskCompletion(2, TimeUnit.SECONDS);
+            final CountDownLatch backlogCheckCompleted = scheduledPool.nextRecordedTaskCompletion(2, TimeUnit.SECONDS);
             if (backlogCheckCompleted != null) {
                assertTrue(backlogCheckCompleted.await(10, TimeUnit.SECONDS), "scheduled backlog check should have run");
             }
@@ -4247,61 +4243,6 @@ public class AMQPBridgeFromQueueTest extends AmqpClientTestSupport {
          message.reencode();
 
          return message;
-      }
-   }
-
-   /**
-    * A {@link ScheduledThreadPoolExecutor} that records the tasks scheduled by the bridge queue
-    * receiver, such as the pull-mode backlog check reschedules, and hands out a latch for each one
-    * that is tripped once that task has run. Tasks from other broker subsystems are passed through
-    * unrecorded.
-    */
-   private static final class RecordingScheduledPool extends ScheduledThreadPoolExecutor {
-
-      private static final long serialVersionUID = 1L;
-
-      private final BlockingQueue<CountDownLatch> bridgeTaskCompletions = new LinkedBlockingQueue<>();
-
-      RecordingScheduledPool() {
-         super(4, runnable -> {
-            final Thread thread = new Thread(runnable, "recording-scheduled-pool");
-            thread.setDaemon(true);
-            return thread;
-         });
-         setRemoveOnCancelPolicy(true);
-      }
-
-      @Override
-      public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-         final String taskClassName = command.getClass().getName();
-         if (taskClassName.contains("AMQPBridgeFromQueueReceiver")) {
-            final CountDownLatch taskCompleted = new CountDownLatch(1);
-            bridgeTaskCompletions.offer(taskCompleted);
-
-            return super.schedule(() -> {
-               try {
-                  command.run();
-               } finally {
-                  taskCompleted.countDown();
-               }
-            }, delay, unit);
-         }
-
-         return super.schedule(command, delay, unit);
-      }
-
-      /**
-       * Waits for the next task scheduled by the bridge queue receiver to be recorded and returns the
-       * {@link CountDownLatch} that is tripped once that scheduled task has run.
-       *
-       * @return the completion latch of the recorded task, or null if none was scheduled in the timeout.
-       */
-      CountDownLatch nextRecordedBridgeTaskCompletion(long timeout, TimeUnit unit) throws InterruptedException {
-         return bridgeTaskCompletions.poll(timeout, unit);
-      }
-
-      void drainRecordedBridgeTasks() {
-         bridgeTaskCompletions.clear();
       }
    }
 }
