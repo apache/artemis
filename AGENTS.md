@@ -202,7 +202,13 @@ Assisted-by: <AgentName>
 - Bug fixes and features require a JIRA ticket
 - Add `Assisted-by: <AgentName>` trailer when an AI agent contributed meaningfully to the work (implementation, bug fix, refactor). Omit it for trivial automation (formatting, rename, boilerplate generation).
 
+### Javadoc / CheckStyle
+- All Javadoc must pass CheckStyle (enforced by `-Pdev` profile)
+- Multi-line Javadoc: `/**` on its own line, every continuation line starts with ` * `, closing `*/` on its own line
+- NEVER use inline `/** ... */` spanning multiple lines without proper `*` prefixes
+
 ### Key Conventions
+- **Always use imports**: Use `import` statements and short class names in code. NEVER use fully-qualified class names inline (e.g. write `SimpleString`, not `org.apache.activemq.artemis.api.core.SimpleString`). The only exception is when two classes share the same simple name and disambiguation is required.
 - Tests: `*Test.java` (JUnit 5)
 - Deprecation: `@Deprecated` annotation + Javadoc + migration guide entry
 - Documentation: AsciiDoc in `docs/user-manual/`, use relative xrefs for internal links
