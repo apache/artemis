@@ -308,7 +308,14 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
    void handleDisconnect(MqttMessage disconnect) throws Exception {
       if (disconnect != null && disconnect.variableHeader() instanceof MqttReasonCodeAndPropertiesVariableHeader variableHeader) {
-         if (variableHeader.reasonCode() == MQTTReasonCodes.DISCONNECT_WITH_WILL_MESSAGE) {
+         int reasonCode = Byte.toUnsignedInt(variableHeader.reasonCode());
+         if (reasonCode > 162 || reasonCode < 0) {
+            sendDisconnect(MQTTReasonCodes.MALFORMED_PACKET);
+            disconnect();
+            return;
+         }
+
+         if (reasonCode == MQTTReasonCodes.DISCONNECT_WITH_WILL_MESSAGE) {
             session.sendWillMessage();
          }
 
