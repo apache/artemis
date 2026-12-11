@@ -78,6 +78,12 @@ public class ChannelImplTest {
       return packet -> responseHandler.handleResponse(packet, null);
    }
 
+   /**
+    * A {@link PacketsConfirmedMessage} only indicates that the server has received a packet; it says nothing about
+    * whether that packet was actually processed successfully. For a packet that gets its outcome via the async response
+    * cache, that confirmation must not be mistaken for the real response, so the packet should remain outstanding in
+    * the cache until its actual response (or a connection failure) resolves it.
+    */
    @Test
    public void testPacketsConfirmedMessage() {
 
@@ -95,6 +101,7 @@ public class ChannelImplTest {
 
       channel.handlePacket(responsePacket);
 
-      assertEquals(0, channel.getCache().size());
+      assertEquals(0, handleResponseCount.get());
+      assertEquals(1, channel.getCache().size());
    }
 }
