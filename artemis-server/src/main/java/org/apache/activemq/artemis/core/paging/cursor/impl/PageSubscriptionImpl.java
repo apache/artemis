@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
@@ -103,6 +104,10 @@ public final class PageSubscriptionImpl implements PageSubscription {
    private List<PagePosition> recoveredACK;
 
    private final SortedMap<Long, PageCursorInfo> consumedPages = new TreeMap<>();
+
+   // Pages at or after the store's first page that were deleted, guarded by consumedPages. Their PageCursorInfo is gone,
+   // and a page can still be read from memory or from its file while its deletion completes.
+   private final TreeSet<Long> deletedPages = new TreeSet<>();
 
    private final PageSubscriptionCounter counter;
 
@@ -270,9 +275,13 @@ public final class PageSubscriptionImpl implements PageSubscription {
 
    @Override
    public void onPageModeCleared(Transaction tx) throws Exception {
-      // this could be null on testcases
-      counter.delete(tx);
-      this.empty = true;
+      if (!this.empty) {
+         this.empty = true;
+         // this could be null on testcases
+         if (counter != null) {
+            counter.delete(tx);
+         }
+      }
    }
 
    /**
@@ -777,6 +786,9 @@ public final class PageSubscriptionImpl implements PageSubscription {
       PageCursorInfo info;
       synchronized (consumedPages) {
          info = consumedPages.remove(deletedPage.getPageId());
+         deletedPages.add(deletedPage.getPageId());
+         // the iterators never go back before the first page
+         deletedPages.headSet(pageStore.getFirstPage()).clear();
       }
       if (info != null) {
          deleteCursorInfo(deletedPage.getPageId(), info);
@@ -797,6 +809,15 @@ public final class PageSubscriptionImpl implements PageSubscription {
    public PageCursorInfo locatePageInfo(final long pageNr) {
       synchronized (consumedPages) {
          return consumedPages.get(pageNr);
+      }
+   }
+
+   /**
+    * {@return the info of a page an iterator is about to read, or null if the page was deleted}
+    */
+   private PageCursorInfo getPageInfoToRead(final long pageNr) {
+      synchronized (consumedPages) {
+         return deletedPages.contains(pageNr) ? null : getPageInfo(pageNr);
       }
    }
 
@@ -1188,6 +1209,24 @@ public final class PageSubscriptionImpl implements PageSubscription {
       private Page currentPage;
       private LinkedListIterator<PagedMessage> currentPageIterator;
 
+      /*
+       * The cursor info of currentPage, taken when its first message is read, or null before that. Once every message on
+       * a page is acked the page is deleted and its info dropped from consumedPages. A management operation acking with
+       * its own iterator can finish pages this iterator has not read yet, or is still reading. Looking the info up again
+       * would then create an empty one that knows nothing about those acks, and the messages would be delivered and
+       * acked a second time. The dropped info still knows them, and a deleted page is skipped. The info is not taken
+       * when the page is opened, as an info on an empty page, such as the current page, would let cleanup delete it.
+       */
+      private PageCursorInfo currentPageInfo;
+
+      private PageCursorInfo pageInfo(final PagedMessage message, final boolean create) {
+         final PageCursorInfo info = currentPageInfo;
+         if (info != null && info.getPageId() == message.getPageNumber()) {
+            return info;
+         }
+         return create ? getPageInfo(message.getPageNumber()) : locatePageInfo(message.getPageNumber());
+      }
+
       private void initPage(long page) {
          if (logger.isDebugEnabled()) {
             logger.debug("initPage {}", page);
@@ -1206,6 +1245,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
                currentPageIterator.close();
             }
             currentPage = pageStore.usePage(page);
+            currentPageInfo = null;
             if (logger.isTraceEnabled()) {
                logger.trace("CursorIterator: getting page {} which will contain {}", page, currentPage.getNumberOfMessages());
             }
@@ -1313,7 +1353,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
                   ignored = true;
                }
 
-               PageCursorInfo info = getPageInfo(message.getPagedMessage().getPageNumber());
+               PageCursorInfo info = pageInfo(message.getPagedMessage(), true);
 
                if (!browsing && info != null && (info.isRemoved(message.getPagedMessage().getMessageNumber()) || info.getCompleteInfo() != null)) {
                   if (logger.isTraceEnabled()) {
@@ -1390,7 +1430,13 @@ public final class PageSubscriptionImpl implements PageSubscription {
             PagedMessage message = currentPageIterator.hasNext() ? currentPageIterator.next() : null;
             logger.trace("CursorIterator::internalGetNext:: new reference {}", message);
             if (message != null) {
-               return cursorProvider.newReference(message, PageSubscriptionImpl.this);
+               if (currentPageInfo == null) {
+                  currentPageInfo = getPageInfoToRead(message.getPageNumber());
+               }
+               if (currentPageInfo != null) {
+                  return cursorProvider.newReference(message, PageSubscriptionImpl.this);
+               }
+               // the page was deleted, so every message on it was acked: move to the next page
             }
 
             if (logger.isTraceEnabled()) {
@@ -1412,7 +1458,8 @@ public final class PageSubscriptionImpl implements PageSubscription {
       }
 
       private long getNextPage() {
-         long page = currentPage.getPageId() + 1;
+         // the pages before the first page were consumed by every subscription and are being deleted
+         long page = Math.max(currentPage.getPageId() + 1, pageStore.getFirstPage());
 
          while (page <= pageStore.getCurrentWritingPage()) {
             PageCursorInfo info = locatePageInfo(page);
@@ -1432,7 +1479,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
       @Override
       public synchronized NextResult tryNext() {
          if (cachedNext != null) {
-            PageCursorInfo info = locatePageInfo(cachedNext.getPagedMessage().getPageNumber());
+            PageCursorInfo info = pageInfo(cachedNext.getPagedMessage(), false);
             if (info != null && info.isRemoved(cachedNext.getPagedMessage().getMessageNumber())) {
                logger.debug("Reference {} has been removed from another iterator, moving it next", cachedNext);
                cachedNext = null;
@@ -1475,7 +1522,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
       public PagedReference removeLastElement() {
          PagedReference delivery = currentDelivery;
          if (delivery != null) {
-            PageCursorInfo info = PageSubscriptionImpl.this.getPageInfo(delivery.getPagedMessage().getPageNumber());
+            PageCursorInfo info = pageInfo(delivery.getPagedMessage(), true);
             if (info != null) {
                info.remove(delivery.getPagedMessage().getMessageNumber());
             }

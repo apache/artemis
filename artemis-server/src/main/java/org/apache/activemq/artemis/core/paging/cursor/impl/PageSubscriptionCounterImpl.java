@@ -90,9 +90,12 @@ public class PageSubscriptionCounterImpl extends BasePagingCounter {
       if (logger.isDebugEnabled()) {
          logger.debug("Subscription {} marked for rebuilding", subscriptionID);
       }
+      final boolean alreadyRebuilding = isRebuilding();
       super.markRebuilding();
-      recordedSizeUpdater.set(this, persistentSizeUpdater.get(this));
-      recordedValueUpdater.set(this, recordedValueUpdater.get(this));
+      if (!alreadyRebuilding) {
+         recordedSizeUpdater.set(this, persistentSizeUpdater.get(this));
+         recordedValueUpdater.set(this, valueUpdater.get(this));
+      }
       try {
          reset();
       } catch (Exception e) {
