@@ -30,7 +30,7 @@ import org.apache.activemq.artemis.core.io.DummyCallback;
 import org.apache.activemq.artemis.core.io.IOCallback;
 import org.apache.activemq.artemis.core.io.SequentialFile;
 import org.apache.activemq.artemis.core.journal.impl.SimpleWaitIOCallback;
-import org.apache.activemq.artemis.nativo.jlibaio.LibaioFile;
+import org.apache.artemis.nativo.jlibaio.LibaioFile;
 import org.apache.activemq.artemis.journal.ActiveMQJournalBundle;
 import org.apache.activemq.artemis.utils.ReusableLatch;
 import org.apache.activemq.artemis.utils.SystemPropertyHelper;
@@ -121,7 +121,7 @@ public class AIOSequentialFile extends AbstractSequentialFile {
 
          if (aioFile != null) {
             if (logger.isTraceEnabled()) {
-               logger.trace("Closing file {}", file, new Exception("trace"));
+               logger.trace("Closing file {}, fd={}", file, aioFile.getFd(), new Exception("trace"));
             }
          }
 
@@ -168,7 +168,7 @@ public class AIOSequentialFile extends AbstractSequentialFile {
       try {
          aioFile = aioFactory.libaioContext.openFile(getFile(), factory.isDatasync());
          if (logger.isTraceEnabled()) {
-            logger.trace("opened file {}", getFileName(), new Exception("trace"));
+            logger.trace("opened file {} with fd= {}", getFileName(), aioFile.getFd(), new Exception("trace"));
          }
       } catch (IOException e) {
          logger.error("Error opening file: {}", getFileName());
