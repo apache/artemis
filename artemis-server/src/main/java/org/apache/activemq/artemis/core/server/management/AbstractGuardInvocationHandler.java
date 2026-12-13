@@ -54,13 +54,18 @@ public abstract class AbstractGuardInvocationHandler implements GuardInvocationH
    }
 
    void handleGetAttributes(MBeanServer delegate, ObjectName objectName, String[] attributes) throws Exception {
+      MBeanInfo info = delegate.getMBeanInfo(objectName);
       for (String attribute : attributes) {
-         handleGetAttribute(delegate, objectName, attribute);
+         handleGetAttribute(info, objectName, attribute);
       }
    }
 
    void handleGetAttribute(MBeanServer proxy, ObjectName objectName, String attributeName) throws Exception {
-      String operationName = resolveAttributeOperationName(proxy.getMBeanInfo(objectName), attributeName, "get");
+      handleGetAttribute(proxy.getMBeanInfo(objectName), objectName, attributeName);
+   }
+
+   private void handleGetAttribute(MBeanInfo info, ObjectName objectName, String attributeName) throws Exception {
+      String operationName = resolveAttributeOperationName(info, attributeName, "get");
 
       if (operationName != null) {
          try {
@@ -73,14 +78,19 @@ public abstract class AbstractGuardInvocationHandler implements GuardInvocationH
    }
 
    void handleSetAttributes(MBeanServer delegate, ObjectName objectName, AttributeList attributeList) throws Exception {
+      MBeanInfo info = delegate.getMBeanInfo(objectName);
       for (Attribute attributeName : attributeList.asList()) {
-         handleSetAttribute(delegate, objectName, attributeName);
+         handleSetAttribute(info, objectName, attributeName);
       }
    }
 
    void handleSetAttribute(MBeanServer proxy, ObjectName objectName, Attribute attribute) throws Exception {
+      handleSetAttribute(proxy.getMBeanInfo(objectName), objectName, attribute);
+   }
+
+   private void handleSetAttribute(MBeanInfo info, ObjectName objectName, Attribute attribute) throws Exception {
       String dataType = null;
-      for (MBeanAttributeInfo attr : proxy.getMBeanInfo(objectName).getAttributes()) {
+      for (MBeanAttributeInfo attr : info.getAttributes()) {
          if (attr.getName().equals(attribute.getName())) {
             dataType = attr.getType();
             break;
