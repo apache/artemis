@@ -331,29 +331,41 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       session.getConnectionManager().disconnect(false);
    }
 
-   void sendConnack(byte returnCode) {
-      sendConnack(returnCode, MqttProperties.NO_PROPERTIES);
+   void sendConnackFailure(byte returnCode) {
+      sendConnackFailure(returnCode, MqttProperties.NO_PROPERTIES);
    }
 
-   void sendConnack(byte returnCode, MqttProperties properties) {
-      sendConnack(returnCode, true, properties);
+   void sendConnackFailure(byte returnCode, MqttProperties properties) {
+      sendConnackFailure(returnCode, properties, PostWriteAction.NONE);
    }
 
-   void sendConnack(byte returnCode, boolean sessionPresent, MqttProperties properties) {
-      // 3.1.1 - [MQTT-3.2.2-4] If a server sends a CONNACK packet containing a non-zero return code it MUST set Session Present to 0.
-      // 5     - [MQTT-3.2.2-6] If a Server sends a CONNACK packet containing a non-zero Reason Code it MUST set Session Present to 0.
-      if (returnCode != MQTTReasonCodes.SUCCESS) {
-         sessionPresent = false;
-      }
+   void sendConnackFailure(byte returnCode, MqttProperties properties, PostWriteAction postWriteAction) {
+      assert returnCode != MQTTReasonCodes.SUCCESS : "use sendConnackSuccess() to accept a connection";
+      sendConnack(returnCode, false, properties, postWriteAction);
+   }
+
+   /**
+    * Send a CONNACK accepting the connection. The session goes live once the CONNACK has been written; see
+    * {@link #activateSession()}.
+    */
+   void sendConnackSuccess(boolean sessionPresent, MqttProperties properties) {
+      sendConnack(MQTTReasonCodes.SUCCESS, sessionPresent, properties, PostWriteAction.ACTIVATE_SESSION);
+   }
+
+   private void sendConnack(byte returnCode, boolean sessionPresent, MqttProperties properties, PostWriteAction postWriteAction) {
       sendToClient(MqttMessageBuilders
                       .connAck()
                       .returnCode(MqttConnectReturnCode.valueOf(returnCode))
                       .properties(properties)
                       .sessionPresent(sessionPresent)
-                      .build());
+                      .build(), postWriteAction);
    }
 
    void sendDisconnect(byte reasonCode) {
+      if (!connection.getConnected()) {
+         logger.debug("Not sending DISCONNECT with reason code {} to {} because it hasn't been sent a CONNACK", reasonCode, connection.getRemoteAddress());
+         return;
+      }
       sendToClient(MqttMessageBuilders
                       .disconnect()
                       .reasonCode(reasonCode)
@@ -459,13 +471,53 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
    }
 
    protected void sendToClient(MqttMessage message) {
+      sendToClient(message, PostWriteAction.NONE);
+   }
+
+   protected void sendToClient(MqttMessage message, PostWriteAction postWriteAction) {
       if (this.protocolManager.invokeOutgoing(message, connection) != null) {
          return;
       }
       runAfterStorageOperations(() -> {
          MQTTUtil.logMessage(session.getState(), message, false, session.getVersion());
          ctx.writeAndFlush(message, ctx.voidPromise());
+         switch (postWriteAction) {
+            case ACTIVATE_SESSION -> activateSession();
+            case CLOSE -> connection.disconnect(false);
+            case NONE -> { }
+         }
       });
+   }
+
+   /**
+    * The session is live as soon as its CONNACK has been written. The connection counts as connected and its
+    * subscriptions are started. [MQTT-3.2.0-1] means this can't happen any earlier, since nothing may reach the client
+    * before its CONNACK.
+    */
+   private void activateSession() {
+      connection.setConnected(true);
+      try {
+         session.start();
+      } catch (Exception e) {
+         MQTTLogger.LOGGER.errorDisconnectingClient(e);
+         disconnect();
+      }
+   }
+
+   /**
+    * What to do with the connection once a packet has been written to it. Deliberately a fixed set rather than a
+    * callback so that only these actions can ever run on the IO callback thread.
+    */
+   enum PostWriteAction {
+      NONE,
+      /**
+       * Mark the connection connected and start its session; only valid after a successful CONNACK.
+       */
+      ACTIVATE_SESSION,
+      /**
+       * Close the connection, for cases where the client has to be told why before it goes away.
+       */
+      CLOSE
    }
 
    void runAfterStorageOperations(Runnable runnable) {
@@ -520,10 +572,10 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
          if (session.getVersion().getVersion() <= MQTTVersion.MQTT_3_1_1.getVersion()) {
             // See MQTT-3.1.2-2 at http://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html#_Toc398718030
-            sendConnack(MQTTReasonCodes.UNACCEPTABLE_PROTOCOL_VERSION_3);
+            sendConnackFailure(MQTTReasonCodes.UNACCEPTABLE_PROTOCOL_VERSION_3);
          } else {
             // See MQTT-3.1.2-2 at https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901037
-            sendConnack(MQTTReasonCodes.UNSUPPORTED_PROTOCOL_VERSION);
+            sendConnackFailure(MQTTReasonCodes.UNSUPPORTED_PROTOCOL_VERSION);
          }
 
          disconnect();
@@ -552,16 +604,16 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
       // loop until the client ID has been claimed or stolen
       while ((existingConnection = stateManager.claimClientId(clientID, connection)) != null) {
          if (!protocolManager.isAllowLinkStealing()) {
-            if (session.getVersion() == MQTTVersion.MQTT_5) {
-               sendDisconnect(MQTTReasonCodes.UNSPECIFIED_ERROR);
-            }
-            logger.debug("Incoming MQTT session from {} closed due to existing session from {} with the same client ID: {}", connection.getRemoteAddress(), existingConnection.getRemoteAddress(), clientID);
+            logger.debug("Closing incoming MQTT session from {} due to existing session from {} with the same client ID: {}", connection.getRemoteAddress(), existingConnection.getRemoteAddress(), clientID);
             /*
              * Stopping the session here prevents the connection failure listener from inadvertently removing the
              * existing session once the connection is disconnected.
              */
             session.setStopped(true);
-            connection.disconnect(false);
+            // a refused connection is told why with a CONNACK rejecting its client identifier
+            sendConnackFailure(session.getVersion() == MQTTVersion.MQTT_5 ? MQTTReasonCodes.CLIENT_IDENTIFIER_NOT_VALID : MQTTReasonCodes.IDENTIFIER_REJECTED_3,
+                        MqttProperties.NO_PROPERTIES,
+                        PostWriteAction.CLOSE);
             return false;
          }
 
@@ -596,9 +648,9 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
          result = Boolean.TRUE;
       } catch (ActiveMQSecurityException e) {
          if (session.getVersion() == MQTTVersion.MQTT_5) {
-            session.getProtocolHandler().sendConnack(MQTTReasonCodes.BAD_USER_NAME_OR_PASSWORD);
+            session.getProtocolHandler().sendConnackFailure(MQTTReasonCodes.BAD_USER_NAME_OR_PASSWORD);
          } else {
-            session.getProtocolHandler().sendConnack(MQTTReasonCodes.NOT_AUTHORIZED_3);
+            session.getProtocolHandler().sendConnackFailure(MQTTReasonCodes.NOT_AUTHORIZED_3);
          }
          // avoid a race with sending the CONNACK packet and disconnecting the client
          runAfterStorageOperations(() -> disconnect());
@@ -624,9 +676,9 @@ public class MQTTProtocolHandler extends ChannelInboundHandlerAdapter {
 
    private boolean handleInvalidClientId() {
       if (session.getVersion() == MQTTVersion.MQTT_5) {
-         session.getProtocolHandler().sendConnack(MQTTReasonCodes.CLIENT_IDENTIFIER_NOT_VALID);
+         session.getProtocolHandler().sendConnackFailure(MQTTReasonCodes.CLIENT_IDENTIFIER_NOT_VALID);
       } else {
-         session.getProtocolHandler().sendConnack(MQTTReasonCodes.IDENTIFIER_REJECTED_3);
+         session.getProtocolHandler().sendConnackFailure(MQTTReasonCodes.IDENTIFIER_REJECTED_3);
       }
       disconnect();
       return false;

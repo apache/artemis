@@ -38,10 +38,10 @@ public class MQTTRoutingHandler extends RoutingHandler<MQTTRoutingContext> {
    protected void refuse(MQTTRoutingContext context) {
       switch (context.getResult().getStatus()) {
          case REFUSED_USE_ANOTHER:
-            context.getMQTTSession().getProtocolHandler().sendConnack(MQTTReasonCodes.USE_ANOTHER_SERVER);
+            context.getMQTTSession().getProtocolHandler().sendConnackFailure(MQTTReasonCodes.USE_ANOTHER_SERVER);
             break;
          case REFUSED_UNAVAILABLE:
-            context.getMQTTSession().getProtocolHandler().sendConnack(MQTTReasonCodes.SERVER_UNAVAILABLE);
+            context.getMQTTSession().getProtocolHandler().sendConnackFailure(MQTTReasonCodes.SERVER_UNAVAILABLE);
             break;
       }
       context.getMQTTSession().getProtocolHandler().disconnect();
@@ -55,7 +55,7 @@ public class MQTTRoutingHandler extends RoutingHandler<MQTTRoutingContext> {
       MqttProperties mqttProperties = new MqttProperties();
       mqttProperties.add(new MqttProperties.StringProperty(SERVER_REFERENCE.value(), String.format("%s:%d", host, port)));
 
-      context.getMQTTSession().getProtocolHandler().sendConnack(MQTTReasonCodes.USE_ANOTHER_SERVER, mqttProperties);
+      context.getMQTTSession().getProtocolHandler().sendConnackFailure(MQTTReasonCodes.USE_ANOTHER_SERVER, mqttProperties);
       context.getMQTTSession().getProtocolHandler().disconnect();
    }
 }

@@ -16,9 +16,16 @@
  */
 package org.apache.activemq.artemis.tests.integration.mqtt;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
+import io.netty.handler.codec.mqtt.MqttConnAckMessage;
+import io.netty.handler.codec.mqtt.MqttMessageType;
+import org.apache.activemq.artemis.core.protocol.mqtt.MQTTInterceptor;
+import org.apache.activemq.artemis.core.protocol.mqtt.MQTTReasonCodes;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.tests.util.Wait;
 import org.fusesource.mqtt.client.BlockingConnection;
@@ -32,6 +39,20 @@ public class MQTTDisabledLinkStealingTest extends MQTTTestSupport {
    @Timeout(60)
    public void testDisabledLinkStealing() throws Exception {
       final String clientId = RandomUtil.randomUUIDString();
+      final AtomicInteger rejectedConnacks = new AtomicInteger();
+
+      /*
+       * MQTT 3.x has no server-sent DISCONNECT so a refused connection can only be told why via the return code in
+       * its CONNACK.
+       */
+      MQTTInterceptor outgoingInterceptor = (packet, connection) -> {
+         if (packet.fixedHeader().messageType() == MqttMessageType.CONNACK && ((MqttConnAckMessage) packet).variableHeader().connectReturnCode().byteValue() == MQTTReasonCodes.IDENTIFIER_REJECTED_3) {
+            rejectedConnacks.incrementAndGet();
+         }
+         return true;
+      };
+      server.getRemotingService().addOutgoingInterceptor(outgoingInterceptor);
+
       MQTT mqtt = createMQTTConnection(clientId, false);
       mqtt.setKeepAlive((short) 2);
 
@@ -46,6 +67,7 @@ public class MQTTDisabledLinkStealingTest extends MQTTTestSupport {
          // ignore expected exception
       }
 
+      assertEquals(1, rejectedConnacks.get(), "the refused connection should have been sent a CONNACK rejecting its client identifier");
       assertTrue(Wait.waitFor(() -> connection1.isConnected(), 3000, 200), "Client no longer connected!");
       connection1.disconnect();
    }
