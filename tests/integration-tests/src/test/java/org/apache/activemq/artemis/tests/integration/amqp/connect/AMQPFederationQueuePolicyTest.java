@@ -1720,6 +1720,43 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
 
    @Test
    @Timeout(20)
+   public void testRemoteBrokerFailsConnectionOnDuplicateQueuePolicyFromControlLink() throws Exception {
+      server.start();
+
+      final Collection<Map.Entry<String, String>> includes = new ArrayList<>();
+      includes.add(new AbstractMap.SimpleEntry<>("#", "testQueue"));
+      final Collection<Map.Entry<String, String>> excludes = new ArrayList<>();
+      excludes.add(new AbstractMap.SimpleEntry<>("address1", "test.#"));
+
+      final FederationReceiveFromQueuePolicy policy =
+         new FederationReceiveFromQueuePolicy("test-queue-policy",
+                                              false, false, 0, 0,
+                                              true, -2, includes, excludes, null, null,
+                                              DEFAULT_WILDCARD_CONFIGURATION);
+
+      try (ProtonTestClient peer = new ProtonTestClient()) {
+         scriptFederationConnectToRemote(peer, "test");
+         peer.connect("localhost", AMQP_PORT);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendQueuePolicyToRemote(peer, policy, 1);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.expectClose().withError(AmqpError.INTERNAL_ERROR.toString()).respond();
+
+         sendQueuePolicyToRemote(peer, policy, 2);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.close();
+
+         server.stop();
+      }
+   }
+
+   @Test
+   @Timeout(20)
    public void testRemoteBrokerAcceptsQueuePolicyFromControlLinkWithTransformerConfiguration() throws Exception {
       server.start();
 
@@ -6556,6 +6593,10 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
    }
 
    private void sendQueuePolicyToRemote(ProtonTestClient peer, FederationReceiveFromQueuePolicy policy) {
+      sendQueuePolicyToRemote(peer, policy, 1);
+   }
+
+   private void sendQueuePolicyToRemote(ProtonTestClient peer, FederationReceiveFromQueuePolicy policy, int deliveryCounter) {
       final Map<String, Object> policyMap = new LinkedHashMap<>();
 
       policyMap.put(POLICY_NAME, policy.getPolicyName());
@@ -6599,7 +6640,7 @@ public class AMQPFederationQueuePolicyTest extends AmqpClientTestSupport {
          policyMap.put(POLICY_PROPERTIES_MAP, policy.getProperties());
       }
 
-      peer.remoteTransfer().withDeliveryId(0)
+      peer.remoteTransfer().withDeliveryId(--deliveryCounter)
                            .withMessageAnnotations().withAnnotation(OPERATION_TYPE.toString(), ADD_QUEUE_POLICY)
                            .also()
                            .withBody().withValue(policyMap)
