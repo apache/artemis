@@ -357,7 +357,6 @@ public class LVQTest extends ActiveMQTestBase {
 
    @Test
    public void testSimpleInTx() throws Exception {
-
       ClientProducer producer = clientSessionTxReceives.createProducer(address);
       ClientConsumer consumer = clientSessionTxReceives.createConsumer(qName1);
       ClientMessage m1 = createTextMessage(clientSession, "m1");
@@ -367,6 +366,7 @@ public class LVQTest extends ActiveMQTestBase {
       m2.putStringProperty(Message.HDR_LAST_VALUE_NAME, rh);
       producer.send(m1);
       producer.send(m2);
+      Wait.assertEquals(1, () -> server.locateQueue(qName1).getMessagesReplaced());
       clientSessionTxReceives.start();
       ClientMessage m = consumer.receive(1000);
       assertNotNull(m);
