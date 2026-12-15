@@ -27,6 +27,7 @@ import org.apache.activemq.artemis.core.server.impl.ActiveMQServerImpl;
 import org.apache.activemq.artemis.core.server.impl.FileLockNodeManager;
 import org.apache.activemq.artemis.spi.core.security.ActiveMQSecurityManager;
 
+@Deprecated(forRemoval = true)
 public class ColocatedActiveMQServer extends ActiveMQServerImpl {
 
    private final NodeManager nodeManagerPrimary;
@@ -34,6 +35,7 @@ public class ColocatedActiveMQServer extends ActiveMQServerImpl {
    boolean backup = false;
    public ColocatedActiveMQServer backupServer;
 
+   @Deprecated(forRemoval = true)
    public ColocatedActiveMQServer(FileConfiguration fc,
                                   ActiveMQSecurityManager sm,
                                   NodeManager nodeManagerPrimary,
@@ -43,6 +45,7 @@ public class ColocatedActiveMQServer extends ActiveMQServerImpl {
       this.nodeManagerBackup = nodeManagerBackup;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedActiveMQServer(Configuration backupServerConfiguration,
                                   ActiveMQServer parentServer,
                                   NodeManager nodeManagerBackup,
@@ -52,6 +55,7 @@ public class ColocatedActiveMQServer extends ActiveMQServerImpl {
       this.nodeManagerBackup = nodeManagerBackup;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedActiveMQServer(Configuration configuration,
                                   MBeanServer platformMBeanServer,
                                   ActiveMQSecurityManager securityManager,
@@ -62,6 +66,7 @@ public class ColocatedActiveMQServer extends ActiveMQServerImpl {
       this.nodeManagerBackup = nodeManagerBackup;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    protected NodeManager createNodeManager(final File directory, boolean replicatingBackup) {
       if (replicatingBackup) {
@@ -75,6 +80,7 @@ public class ColocatedActiveMQServer extends ActiveMQServerImpl {
       }
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public ActiveMQServer createBackupServer(Configuration configuration) {
       ColocatedActiveMQServer backup = new ColocatedActiveMQServer(configuration, this, nodeManagerBackup, nodeManagerPrimary);

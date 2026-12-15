@@ -1562,4 +1562,7 @@ public interface ActiveMQServerLogger {
 
    @LogMessage(id = 224172, value = "Failed to remove binding {} from address {} during wildcard address cleanup", level = LogMessage.Level.WARN)
    void failedToRemoveBindingDuringWildcardCleanup(String binding, String address, Exception e);
+
+   @LogMessage(id = 224173, value = "Configuration option '{}' is deprecated and will be removed in a future version. Consult the manual for details.", level = LogMessage.Level.INFO)
+   void deprecatedConfigurationOption(String deprecatedOption);
 }

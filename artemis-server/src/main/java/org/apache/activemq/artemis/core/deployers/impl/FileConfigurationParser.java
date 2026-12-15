@@ -1790,6 +1790,7 @@ public final class FileConfigurationParser extends XMLConfigurationUtil {
                // check for "colocated" first because it will contain primary/master & backup/slave elements of its own
                NodeList colocatedNodeList = e.getElementsByTagName("colocated");
                if (colocatedNodeList.getLength() > 0) {
+                  ActiveMQServerLogger.LOGGER.deprecatedConfigurationOption("colocated");
                   Element colocatedNode = (Element) colocatedNodeList.item(0);
                   mainConfig.setHAPolicyConfiguration(createColocatedHaPolicy(colocatedNode, true));
                   return;
@@ -1832,6 +1833,7 @@ public final class FileConfigurationParser extends XMLConfigurationUtil {
                // check for "colocated" first because it will contain primary/master & backup/slave elements of its own
                NodeList colocatedNodeList = e.getElementsByTagName("colocated");
                if (colocatedNodeList.getLength() > 0) {
+                  ActiveMQServerLogger.LOGGER.deprecatedConfigurationOption("colocated");
                   Element colocatedNode = (Element) colocatedNodeList.item(0);
                   mainConfig.setHAPolicyConfiguration(createColocatedHaPolicy(colocatedNode, false));
                   return;

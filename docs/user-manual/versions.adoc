@@ -26,7 +26,6 @@ Use `--ascii` for plain ASCII output.
 * AMQP message size estimation has been improved to account for the full message metadata, fixing underestimates that occurred when messages carried large application properties.
 * AMQP broker connection Senders, Receivers and Peer configurations have been deprecated and will be removed in a future release.
 Users of the AMQP broker connection Senders and Receivers are encouraged to migrate to the newer AMQP Bridge configurations that provide more robust and configurable send to and receive from topologies.
-* Core Federation is now deprecated and users are encouraged to begin migrating to the AMQP Federation feature instead.
 * xref:logging.adoc#suppressing-a-specific-log-code[A new Log4j2 filter is available] to make it easy to suppress log entries with specific Artemis xref:logging.adoc#log-codes[log codes].
 * Openwire acceptors now default to a maximum allowed frame size of 10 megabytes, messages larger than that will trigger a connection close.
 Users can add the acceptor option `openwireMaxFrameSize=X` to configure a larger value if there messages exceed the default limit.
@@ -37,6 +36,9 @@ See the xref:mqtt.adoc#qos-2-packet-identifier-reuse[MQTT docs] for more info.
 * The delivery count can now be preserved on messagese redistributed from one cluster node to another using the `preserve-delivery-count-on-redistribution` `address-setting`.
 See the xref:clusters.adoc#message-redistribution[cluster documentation] for details.
 * The Core client now supports the xref:clusters.adoc#client-side-load-balancing[`SequentialConnectionLoadBalancingPolicy`] connection load balancing policy.
+* The following are now deprecated. They will be removed in a future release:
+** *Core Federation* - Users are encouraged to begin migrating to the AMQP Federation feature instead.
+** *Colocated Backup Servers* - Users are encouraged to relocate colocated backups to a dedicated JVM.
 
 === Upgrading from 2.57.0
 

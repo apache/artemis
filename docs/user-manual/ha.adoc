@@ -745,6 +745,9 @@ The use case is when the backup has failed over.
 
 ==== Colocated Backup Servers
 
+WARNING: Colocated Backup Servers is a deprecated configuration and will be removed in a future release.
+Users are encouraged to relocate colocated backups to a dedicated JVM.
+
 It is also possible when running standalone to colocate backup servers in the same JVM as another primary server.
 Primary Servers can be configured to request another primary server in the cluster to start a backup server in the same JVM either using shared store or replication.
 The new backup server will inherit its configuration from the primary server creating it apart from its name, which will be set to `colocated_backup_n` where n is the number of backups the server has created, and any directories and its Connectors and Acceptors which are discussed later on in this chapter.

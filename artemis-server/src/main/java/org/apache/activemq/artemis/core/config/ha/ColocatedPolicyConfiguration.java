@@ -22,6 +22,7 @@ import java.util.List;
 import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
 import org.apache.activemq.artemis.core.config.HAPolicyConfiguration;
 
+@Deprecated(forRemoval = true)
 public class ColocatedPolicyConfiguration implements HAPolicyConfiguration {
 
    private boolean requestBackup = ActiveMQDefaultConfiguration.isDefaultHapolicyRequestBackup();
@@ -42,90 +43,110 @@ public class ColocatedPolicyConfiguration implements HAPolicyConfiguration {
 
    private HAPolicyConfiguration backupConfig;
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration() {
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public TYPE getType() {
       return TYPE.COLOCATED;
    }
 
+   @Deprecated(forRemoval = true)
    public boolean isRequestBackup() {
       return requestBackup;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setRequestBackup(boolean requestBackup) {
       this.requestBackup = requestBackup;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public int getBackupRequestRetries() {
       return backupRequestRetries;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setBackupRequestRetries(int backupRequestRetries) {
       this.backupRequestRetries = backupRequestRetries;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public long getBackupRequestRetryInterval() {
       return backupRequestRetryInterval;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setBackupRequestRetryInterval(long backupRequestRetryInterval) {
       this.backupRequestRetryInterval = backupRequestRetryInterval;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public int getMaxBackups() {
       return maxBackups;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setMaxBackups(int maxBackups) {
       this.maxBackups = maxBackups;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public int getBackupPortOffset() {
       return backupPortOffset;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setBackupPortOffset(int backupPortOffset) {
       this.backupPortOffset = backupPortOffset;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public List<String> getExcludedConnectors() {
       return excludedConnectors;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setExcludedConnectors(List<String> excludedConnectors) {
       this.excludedConnectors = excludedConnectors;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public int getPortOffset() {
       return portOffset;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setPortOffset(int portOffset) {
       this.portOffset = portOffset;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public HAPolicyConfiguration getPrimaryConfig() {
       return primaryConfig;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setPrimaryConfig(HAPolicyConfiguration primaryConfig) {
       this.primaryConfig = primaryConfig;
       return this;
    }
 
+   @Deprecated(forRemoval = true)
    public HAPolicyConfiguration getBackupConfig() {
       return backupConfig;
    }
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicyConfiguration setBackupConfig(HAPolicyConfiguration backupConfig) {
       this.backupConfig = backupConfig;
       return this;

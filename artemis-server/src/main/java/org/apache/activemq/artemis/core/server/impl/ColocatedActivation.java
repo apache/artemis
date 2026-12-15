@@ -43,6 +43,7 @@ import org.apache.activemq.artemis.core.server.cluster.quorum.QuorumVoteHandler;
 import org.apache.activemq.artemis.core.server.cluster.quorum.Vote;
 import org.apache.activemq.artemis.spi.core.remoting.Acceptor;
 
+@Deprecated(forRemoval = true)
 public class ColocatedActivation extends PrimaryActivation {
 
    private static final SimpleString REQUEST_BACKUP_QUORUM_VOTE = SimpleString.of("RequestBackupQuorumVote");
@@ -55,6 +56,7 @@ public class ColocatedActivation extends PrimaryActivation {
 
    private final ActiveMQServerImpl server;
 
+   @Deprecated(forRemoval = true)
    public ColocatedActivation(ActiveMQServerImpl activeMQServer,
                               ColocatedPolicy colocatedPolicy,
                               PrimaryActivation primaryActivation) {
@@ -64,6 +66,7 @@ public class ColocatedActivation extends PrimaryActivation {
       colocatedHAManager = new ColocatedHAManager(colocatedPolicy, server);
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void haStarted() {
       server.getClusterManager().getQuorumManager().registerQuorumHandler(new RequestBackupQuorumVoteHandler());
@@ -73,46 +76,55 @@ public class ColocatedActivation extends PrimaryActivation {
       }
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void freezeConnections(RemotingService remotingService) {
       primaryActivation.freezeConnections(remotingService);
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void postConnectionFreeze() {
       primaryActivation.postConnectionFreeze();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void preStorageClose() throws Exception {
       primaryActivation.preStorageClose();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void sendPrimaryIsStopping() {
       primaryActivation.sendPrimaryIsStopping();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public ReplicationManager getReplicationManager() {
       return primaryActivation.getReplicationManager();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public HAManager getHAManager() {
       return colocatedHAManager;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void run() {
       primaryActivation.run();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void close(boolean permanently, boolean restarting) throws Exception {
       primaryActivation.close(permanently, restarting);
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public ChannelHandler getActivationChannelHandler(final Channel channel, final Acceptor acceptorUsed) {
       final ChannelHandler activationChannelHandler = primaryActivation.getActivationChannelHandler(channel, acceptorUsed);
@@ -159,6 +171,7 @@ public class ColocatedActivation extends PrimaryActivation {
    /**
     * a quorum vote for backup requests
     */
+   @Deprecated(forRemoval = true)
    private final class RequestBackupQuorumVote extends QuorumVote<RequestBackupVote, Pair<String, Integer>> {
 
       //the available nodes that we can request
@@ -221,6 +234,7 @@ public class ColocatedActivation extends PrimaryActivation {
       }
    }
 
+   @Deprecated(forRemoval = true)
    class RequestBackupVote extends Vote<Pair<String, Integer>> {
 
       private int backupsSize;

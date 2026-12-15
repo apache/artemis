@@ -26,6 +26,7 @@ public interface HAPolicyConfiguration extends Serializable {
       REPLICATION_BACKUP_QUORUM_VOTING("Replication Backup w/quorum voting"),
       SHARED_STORE_PRIMARY("Shared Store Primary"),
       SHARED_STORE_BACKUP("Shared Store Backup"),
+      @Deprecated(forRemoval = true)
       COLOCATED("Colocated"),
       REPLICATION_PRIMARY_LOCK_MANAGER("Replication Primary w/lock manager"),
       REPLICATION_BACKUP_LOCK_MANAGER("Replication Backup w/lock manager");

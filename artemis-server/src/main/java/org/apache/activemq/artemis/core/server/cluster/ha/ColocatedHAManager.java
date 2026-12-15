@@ -35,6 +35,7 @@ import org.apache.activemq.artemis.core.server.cluster.ClusterControl;
 import org.apache.activemq.artemis.core.server.cluster.ClusterController;
 import org.apache.activemq.artemis.utils.ConfigurationHelper;
 
+@Deprecated(forRemoval = true)
 public class ColocatedHAManager implements HAManager {
 
    private final ColocatedPolicy haPolicy;
@@ -45,11 +46,13 @@ public class ColocatedHAManager implements HAManager {
 
    private boolean started;
 
+   @Deprecated(forRemoval = true)
    public ColocatedHAManager(ColocatedPolicy haPolicy, ActiveMQServer activeMQServer) {
       this.haPolicy = haPolicy;
       server = activeMQServer;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void start() {
       if (started) {
@@ -61,6 +64,7 @@ public class ColocatedHAManager implements HAManager {
       started = true;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public void stop() {
       for (ActiveMQServer activeMQServer : backupServers.values()) {
@@ -74,11 +78,13 @@ public class ColocatedHAManager implements HAManager {
       started = false;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public boolean isStarted() {
       return started;
    }
 
+   @Deprecated(forRemoval = true)
    public synchronized boolean activateBackup(int backupSize,
                                               String journalDirectory,
                                               String bindingsDirectory,
@@ -95,6 +101,7 @@ public class ColocatedHAManager implements HAManager {
       }
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public Map<String, ActiveMQServer> getBackupServers() {
       return backupServers;
@@ -107,6 +114,7 @@ public class ColocatedHAManager implements HAManager {
     * @param backupSize    the current size of the requested nodes backups
     * @return true if the request wa successful
     */
+   @Deprecated(forRemoval = true)
    public boolean requestBackup(Pair<TransportConfiguration, TransportConfiguration> connectorPair,
                                 int backupSize,
                                 boolean replicated) throws Exception {

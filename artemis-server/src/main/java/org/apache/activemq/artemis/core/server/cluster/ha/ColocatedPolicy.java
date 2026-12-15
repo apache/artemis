@@ -26,6 +26,7 @@ import org.apache.activemq.artemis.core.server.impl.ActiveMQServerImpl;
 import org.apache.activemq.artemis.core.server.impl.ColocatedActivation;
 import org.apache.activemq.artemis.core.server.impl.PrimaryActivation;
 
+@Deprecated(forRemoval = true)
 public class ColocatedPolicy implements HAPolicy<PrimaryActivation> {
 
    /*live stuff*/
@@ -46,6 +47,7 @@ public class ColocatedPolicy implements HAPolicy<PrimaryActivation> {
 
    private HAPolicy<PrimaryActivation> primaryPolicy;
 
+   @Deprecated(forRemoval = true)
    public ColocatedPolicy(boolean requestBackup,
                           int backupRequestRetries,
                           long backupRequestRetryInterval,
@@ -64,6 +66,7 @@ public class ColocatedPolicy implements HAPolicy<PrimaryActivation> {
       this.backupPolicy = backupPolicy;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public String getBackupGroupName() {
       final HAPolicy<PrimaryActivation> primaryPolicy = this.primaryPolicy;
@@ -73,16 +76,19 @@ public class ColocatedPolicy implements HAPolicy<PrimaryActivation> {
       return primaryPolicy.getBackupGroupName();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public boolean isSharedStore() {
       return backupPolicy.isSharedStore();
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public boolean isBackup() {
       return false;
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public PrimaryActivation createActivation(ActiveMQServerImpl server,
                                              boolean wasPrimary,
@@ -91,71 +97,88 @@ public class ColocatedPolicy implements HAPolicy<PrimaryActivation> {
       return new ColocatedActivation(server, this, primaryPolicy.createActivation(server, wasPrimary, activationParams, ioCriticalErrorListener));
    }
 
+   @Deprecated(forRemoval = true)
    @Override
    public boolean canScaleDown() {
       return false;
    }
 
+   @Deprecated(forRemoval = true)
    public boolean isRequestBackup() {
       return requestBackup;
    }
 
+   @Deprecated(forRemoval = true)
    public void setRequestBackup(boolean requestBackup) {
       this.requestBackup = requestBackup;
    }
 
+   @Deprecated(forRemoval = true)
    public int getBackupRequestRetries() {
       return backupRequestRetries;
    }
 
+   @Deprecated(forRemoval = true)
    public void setBackupRequestRetries(int backupRequestRetries) {
       this.backupRequestRetries = backupRequestRetries;
    }
 
+   @Deprecated(forRemoval = true)
    public long getBackupRequestRetryInterval() {
       return backupRequestRetryInterval;
    }
 
+   @Deprecated(forRemoval = true)
    public void setBackupRequestRetryInterval(long backupRequestRetryInterval) {
       this.backupRequestRetryInterval = backupRequestRetryInterval;
    }
 
+   @Deprecated(forRemoval = true)
    public int getMaxBackups() {
       return maxBackups;
    }
 
+   @Deprecated(forRemoval = true)
    public void setMaxBackups(int maxBackups) {
       this.maxBackups = maxBackups;
    }
 
+   @Deprecated(forRemoval = true)
    public int getBackupPortOffset() {
       return backupPortOffset;
    }
 
+   @Deprecated(forRemoval = true)
    public void setBackupPortOffset(int backupPortOffset) {
       this.backupPortOffset = backupPortOffset;
    }
 
+   @Deprecated(forRemoval = true)
    public List<String> getExcludedConnectors() {
       return excludedConnectors;
    }
 
+   @Deprecated(forRemoval = true)
    public void setExcludedConnectors(List<String> excludedConnectors) {
       this.excludedConnectors = excludedConnectors;
    }
 
+   @Deprecated(forRemoval = true)
    public HAPolicy<PrimaryActivation> getPrimaryPolicy() {
       return primaryPolicy;
    }
 
+   @Deprecated(forRemoval = true)
    public void setPrimaryPolicy(HAPolicy<PrimaryActivation> primaryPolicy) {
       this.primaryPolicy = primaryPolicy;
    }
 
+   @Deprecated(forRemoval = true)
    public BackupPolicy getBackupPolicy() {
       return backupPolicy;
    }
 
+   @Deprecated(forRemoval = true)
    public void setBackupPolicy(BackupPolicy backupPolicy) {
       this.backupPolicy = backupPolicy;
    }
