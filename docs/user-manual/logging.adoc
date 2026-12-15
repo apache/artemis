@@ -8,6 +8,7 @@ Logging is configured by a properties file in the broker instance `etc` director
 Which file is used depends on how the broker is invoked.
 The `run` command uses `log4j2.properties`.
 By default it logs to both the console and a file.
+When the broker runs as a xref:systemd.adoc[systemd service] the `run` command uses `log4j2-systemd.properties` instead, which logs to journald only.
 Every other CLI command uses `log4j2-utility.properties`.
 By default that logs only errors to the console, alongside the usual command output.
 

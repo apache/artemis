@@ -43,6 +43,9 @@ public class StreamClassPathTest {
       testStream(Create.class, "etc/" + Create.ETC_ARTEMIS_PROFILE);
       testStream(Create.class, "etc/" + Create.ETC_ARTEMIS_UTILITY_PROFILE);
       testStream(Create.class, "etc/" + Create.ETC_LOG4J2_PROPERTIES);
+      testStream(Create.class, "etc/" + Create.ETC_LOG4J2_UTILITY_PROPERTIES);
+      testStream(Create.class, "etc/" + Create.ETC_LOG4J2_SYSTEMD_PROPERTIES);
+      testStream(Create.class, "etc/" + Create.ETC_ARTEMIS_SERVICE_SYSTEMD);
       testStream(Create.class, "etc/" + Create.ETC_BOOTSTRAP_XML);
       testStream(Create.class, "etc/" + Create.ETC_MANAGEMENT_XML);
       testStream(Create.class, "etc/" + Create.ETC_BROKER_XML);
