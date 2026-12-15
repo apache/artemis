@@ -34,6 +34,8 @@ Some additional frame and message body size controls were also added for openwir
 * The broker can now acknowledge an MQTT QoS 2 `PUBLISH` packet which is unexpectedly reusing its packet identifier with a `0x91` reason code.
 See the xref:mqtt.adoc#qos-2-packet-identifier-reuse[MQTT docs] for more info.
 * Diverts are now included when using the xref:data-tools.adoc[data tools] to export and import.
+* The delivery count can now be preserved on messagese redistributed from one cluster node to another using the `preserve-delivery-count-on-redistribution` `address-setting`.
+See the xref:clusters.adoc#message-redistribution[cluster documentation] for details.
 
 === Upgrading from 2.57.0
 
