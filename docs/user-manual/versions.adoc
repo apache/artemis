@@ -33,6 +33,7 @@ Users can add the acceptor option `openwireMaxFrameSize=X` to configure a larger
 Some additional frame and message body size controls were also added for openwire and are described in the openwire documentation.
 * The broker can now acknowledge an MQTT QoS 2 `PUBLISH` packet which is unexpectedly reusing its packet identifier with a `0x91` reason code.
 See the xref:mqtt.adoc#qos-2-packet-identifier-reuse[MQTT docs] for more info.
+* Diverts are now included when using the xref:data-tools.adoc[data tools] to export and import.
 
 === Upgrading from 2.57.0
 
