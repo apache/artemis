@@ -19,6 +19,7 @@ package org.apache.activemq.artemis.core.postoffice.impl;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntFunction;
 
@@ -50,6 +51,10 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
    private final Map<ByteArray, Integer> cache = new ConcurrentHashMap<>();
+
+   // Operations for sends whose transaction is still open: their ids count as duplicates, but take no slot until
+   // the send commits, so a send that fails leaves the ids before it in the cache
+   private final Map<ByteArray, Set<AddDuplicateIDOperation>> inFlight = new ConcurrentHashMap<>();
 
    private final SimpleString address;
 
@@ -86,31 +91,29 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
       return deleteFromCache(new ByteArray(duplicateID));
    }
 
-   private boolean deleteFromCache(final ByteArray duplicateID) {
+   private synchronized boolean deleteFromCache(final ByteArray duplicateID) {
       if (logger.isTraceEnabled()) {
          logger.trace("deleting id = {}", describeID(duplicateID.bytes));
       }
 
+      boolean removed = inFlight.remove(duplicateID) != null;
+
       Integer posUsed = cache.remove(duplicateID);
 
       if (posUsed != null) {
-         ByteArray id;
+         final int index = posUsed.intValue();
+         ByteArray id = ids.get(index);
 
-         synchronized (this) {
-            final int index = posUsed.intValue();
-            id = ids.get(index);
-
-            if (id.equals(duplicateID)) {
-               ids.set(index, null);
-               if (logger.isTraceEnabled()) {
-                  logger.trace("address = {} deleting id={}", address, describeID(duplicateID.bytes));
-               }
+         if (id != null && id.equals(duplicateID)) {
+            ids.set(index, null);
+            if (logger.isTraceEnabled()) {
+               logger.trace("address = {} deleting id={}", address, describeID(duplicateID.bytes));
             }
          }
-         return true;
+         removed = true;
       }
 
-      return false;
+      return removed;
    }
 
    private static String describeID(byte[] duplicateID) {
@@ -123,7 +126,7 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
    }
 
    private boolean contains(final ByteArray id) {
-      boolean contains = cache.containsKey(id);
+      boolean contains = cache.containsKey(id) || inFlight.containsKey(id);
 
       if (logger.isTraceEnabled()) {
          if (contains) {
@@ -170,19 +173,42 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
          }
 
          if (instantAdd) {
-            addToCacheInMemory(holder);
-            tx.addOperation(new AddDuplicateIDOperation(holder, false));
+            AddDuplicateIDOperation op = new AddDuplicateIDOperation(holder, true);
+            reserve(holder, op);
+            tx.addOperation(op);
          } else {
             // For a tx, it's important that the entry is not added to the cache until commit
             // since if the client fails then resends them tx we don't want it to get rejected
-            tx.afterStore(new AddDuplicateIDOperation(holder, true));
+            tx.afterStore(new AddDuplicateIDOperation(holder, false));
          }
       }
    }
 
    @Override
    public void load(final Transaction tx, final byte[] duplID) {
-      tx.addOperation(new AddDuplicateIDOperation(new ByteArray(duplID), true));
+      tx.addOperation(new AddDuplicateIDOperation(new ByteArray(duplID), false));
+   }
+
+   private void reserve(final ByteArray holder, final AddDuplicateIDOperation op) {
+      inFlight.compute(holder, (id, ops) -> {
+         if (ops == null) {
+            ops = ConcurrentHashMap.newKeySet();
+         }
+         ops.add(op);
+         return ops;
+      });
+   }
+
+   private boolean isReserved(final ByteArray holder, final AddDuplicateIDOperation op) {
+      Set<AddDuplicateIDOperation> ops = inFlight.get(holder);
+      return ops != null && ops.contains(op);
+   }
+
+   private synchronized void release(final ByteArray holder, final AddDuplicateIDOperation op) {
+      Set<AddDuplicateIDOperation> ops = inFlight.get(holder);
+      if (ops != null && ops.remove(op) && ops.isEmpty()) {
+         inFlight.remove(holder);
+      }
    }
 
    private synchronized void addToCacheInMemory(final ByteArray holder) {
@@ -231,6 +257,7 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
 
       ids.clear();
       cache.clear();
+      inFlight.clear();
       pos = 0;
    }
 
@@ -254,11 +281,11 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
 
       volatile boolean done;
 
-      private final boolean afterCommit;
+      private final boolean reserved;
 
-      AddDuplicateIDOperation(final ByteArray id, boolean afterCommit) {
+      AddDuplicateIDOperation(final ByteArray id, boolean reserved) {
          this.id = id;
-         this.afterCommit = afterCommit;
+         this.reserved = reserved;
       }
 
       private void process() {
@@ -269,17 +296,46 @@ final class InMemoryDuplicateIDCache implements DuplicateIDCache {
          }
       }
 
+      private void commitReserved() {
+         synchronized (InMemoryDuplicateIDCache.this) {
+            if (!done) {
+               done = true;
+               if (isReserved(id, this)) {
+                  addToCacheInMemory(id);
+                  release(id, this);
+               }
+            }
+         }
+      }
+
+      @Override
+      public void beforeCommit(final Transaction tx) throws Exception {
+         // The send was routed: its id takes its slot now, so back-to-back sends see eviction immediately
+         if (reserved) {
+            commitReserved();
+         }
+      }
+
       @Override
       public void afterCommit(final Transaction tx) {
-         if (afterCommit) {
+         if (reserved) {
+            commitReserved();
+         } else {
             process();
          }
       }
 
       @Override
       public void beforeRollback(Transaction tx) throws Exception {
-         if (!afterCommit) {
-            deleteFromCache(id);
+         if (reserved) {
+            release(id, this);
+         }
+      }
+
+      @Override
+      public void afterRollback(Transaction tx) {
+         if (reserved) {
+            release(id, this);
          }
       }
 
