@@ -35,6 +35,7 @@ import org.apache.activemq.artemis.api.core.ActiveMQIllegalStateException;
 import org.apache.activemq.artemis.core.config.WildcardConfiguration;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.ActiveMQServerLogger;
+import org.apache.activemq.artemis.protocol.amqp.exceptions.ActiveMQAMQPInvalidFieldException;
 import org.apache.activemq.artemis.protocol.amqp.federation.Federation;
 import org.apache.activemq.artemis.protocol.amqp.federation.FederationReceiveFromAddressPolicy;
 import org.apache.activemq.artemis.protocol.amqp.federation.FederationReceiveFromQueuePolicy;
@@ -329,13 +330,20 @@ public abstract class AMQPFederation implements Federation {
 
    /**
     * Adds a new {@link FederationReceiveFromQueuePolicy} entry to the set of policies that this federation will use to
-    * create demand on the remote when local demand is present.
+    * create demand on the remote when local demand is present. If the remote sends a policy with the same name as one
+    * we already added then this method throws an exception that will trigger a close of the federation connection.
     *
     * @param queuePolicy The policy to add to the set of configured {@link FederationReceiveFromQueuePolicy} instance.
     * @return this {@link AMQPFederation} instance
     * @throws ActiveMQException if an error occurs processing the added policy
     */
    public synchronized AMQPFederation addQueueMatchPolicy(FederationReceiveFromQueuePolicy queuePolicy) throws ActiveMQException {
+      // Duplicate policy names are not permitted by federation configuration so we fail the caller which
+      // should fail the connection and force the remote to reconnect.
+      if (localQueuePolicyManagers.containsKey(queuePolicy.getPolicyName())) {
+         throw new ActiveMQAMQPInvalidFieldException("Federation already contains a queue policy named: " + queuePolicy.getPolicyName());
+      }
+
       final AMQPFederationQueuePolicyManager manager = new AMQPFederationQueuePolicyManager(this, metrics.newPolicyMetrics(), queuePolicy);
 
       localQueuePolicyManagers.put(queuePolicy.getPolicyName(), manager);
@@ -358,7 +366,8 @@ public abstract class AMQPFederation implements Federation {
 
    /**
     * Adds a new {@link FederationReceiveFromAddressPolicy} entry to the set of policies that this federation will use
-    * to create demand on the remote when local demand is present.
+    * to create demand on the remote when local demand is present. If the remote sends a policy with the same name as one
+    * we already added then this method throws an exception that will trigger a close of the federation connection.
     *
     * @param addressPolicy The policy to add to the set of configured {@link FederationReceiveFromAddressPolicy}
     *                      instance.
@@ -366,6 +375,12 @@ public abstract class AMQPFederation implements Federation {
     * @throws ActiveMQException if an error occurs processing the added policy
     */
    public synchronized AMQPFederation addAddressMatchPolicy(FederationReceiveFromAddressPolicy addressPolicy) throws ActiveMQException {
+      // Duplicate policy names are not permitted by federation configuration so we fail the caller which
+      // should fail the connection and force the remote to reconnect.
+      if (localAddressPolicyManagers.containsKey(addressPolicy.getPolicyName())) {
+         throw new ActiveMQAMQPInvalidFieldException("Federation already contains an address policy named: " + addressPolicy.getPolicyName());
+      }
+
       final AMQPFederationAddressPolicyManager manager = new AMQPFederationAddressPolicyManager(this, metrics.newPolicyMetrics(), addressPolicy);
 
       localAddressPolicyManagers.put(addressPolicy.getPolicyName(), manager);
