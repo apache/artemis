@@ -567,6 +567,8 @@ public class LinkedListImpl<E> implements LinkedList<E> {
 
                      e = getNode();
 
+                     last = e;
+
                      return e.val();
                   } else {
                      throw new NoSuchElementException();
@@ -639,9 +641,14 @@ public class LinkedListImpl<E> implements LinkedList<E> {
 
                   current.iterCount++;
 
-                  if (last == node) {
+                  // current.prev was already delivered, so keep 'last' marking it as such - unless 'last' is null,
+                  // which removeLastElement() uses as a deliberate "treat the next delivery as fresh" sentinel.
+                  if (last != null) {
                      last = current;
                   }
+
+                  // the node which repeat() was meant to retry is gone; nothing left to repeat
+                  repeat = false;
                } else {
                   current = null;
                }

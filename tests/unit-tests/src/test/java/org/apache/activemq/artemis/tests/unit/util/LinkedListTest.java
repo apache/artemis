@@ -1581,6 +1581,43 @@ public class LinkedListTest extends ActiveMQTestBase {
 
    }
 
+   @Test
+   public void testBackwardNudgeAfterForwardNudgeDoesNotReplayAlreadyDeliveredElement() {
+      list.addTail(0);
+      list.addTail(1);
+
+      LinkedListIterator<Integer> iter = list.iterator();
+
+      assertEquals(0, iter.next().intValue());
+      assertEquals(1, iter.next().intValue());
+
+      // give the iterator a successor to advance onto, so removing 1 nudges it forward (not backward)
+      list.addTail(2);
+      removeValue(1);
+
+      // removing 2 while it's the tail nudges the iterator backward, onto 0 - the node it already delivered first
+      removeValue(2);
+
+      assertFalse(iter.hasNext(), "iterator should be exhausted, not replaying an already-delivered element");
+      try {
+         iter.next();
+         fail("Should throw NoSuchElementException instead of redelivering element 0");
+      } catch (NoSuchElementException e) {
+         // OK
+      }
+   }
+
+   private void removeValue(int value) {
+      try (LinkedListIterator<Integer> pruner = list.iterator()) {
+         while (pruner.hasNext()) {
+            if (pruner.next() == value) {
+               pruner.remove();
+               return;
+            }
+         }
+      }
+      fail("value " + value + " not found");
+   }
 
    @Test
    public void testGetElement() {
