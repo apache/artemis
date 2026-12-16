@@ -235,12 +235,11 @@ Run the reproducibility check using the newly created buildspec:
 
 [,console]
 ----
-./rebuild.sh content/org/apache/activemq/artemis/artemis-<version>.buildspec orgapacheartemis-<repo-id>
+./rebuild.sh content/org/apache/activemq/artemis/artemis-<version>.buildspec staging
 ----
 
-In both of the script commands above, the last argument is the name of the staging repository for the release build, to which comparison will be made by setting it as the reference repo.
-The generalised "staging" group repository name can also be used, however it has a sync/setup delay, and access to other builds, which the specific build repo alone does not.
-If the final argument is omitted, the comparison will be run with Maven Central as the reference repo.
+In both of the script commands above, the last argument names the repository holding the staged release build, which is used as the reference repo that the rebuilt output is compared against.
+If the final argument is omitted, the comparison is run against Maven Central, which will report every artifact as missing until the release is actually published there.
 
 During the check, the release tag is checked out, and the build performed in a container according to the buildspec details.
 For each module, the Maven Artifact Plugin is used to compare the freshly built output, in checkout found under `content/org/apache/activemq/artemis/buildcache/artemis-pom/`, with the staged build artifact downloaded from the reference repo, i.e the staging repo or Maven Central.
