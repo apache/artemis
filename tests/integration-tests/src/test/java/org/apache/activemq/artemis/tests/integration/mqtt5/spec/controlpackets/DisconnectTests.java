@@ -21,7 +21,7 @@ import io.netty.handler.codec.mqtt.MqttProperties;
 import io.netty.handler.codec.mqtt.MqttReasonCodeAndPropertiesVariableHeader;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTInterceptor;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTReasonCodes;
-import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5TestSupport;
+import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5RawTestSupport;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.eclipse.paho.mqttv5.client.MqttAsyncClient;
 import org.eclipse.paho.mqttv5.client.MqttClient;
@@ -31,6 +31,9 @@ import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -59,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * [MQTT-3.14.2-4] The sender MUST NOT send this property if it would increase the size of the DISCONNECT packet beyond the Maximum Packet Size specified by the receiver.
  */
 
-public class DisconnectTests extends MQTT5TestSupport {
+public class DisconnectTests extends MQTT5RawTestSupport {
 
    /*
     * [MQTT-3.14.2-1] The Client or Server sending the DISCONNECT packet MUST use one of the DISCONNECT Reason Codes.
@@ -303,5 +306,58 @@ public class DisconnectTests extends MQTT5TestSupport {
 
       willSub.disconnect();
       willSub.close();
+   }
+
+   /**
+    * We must build the raw MQTT packets because the Paho client rejects invalid reason codes before sending.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testDisconnectWithInvalidReasonCode() throws Exception {
+      final String topic = "topic/will";
+
+      CountDownLatch latch = new CountDownLatch(1);
+      MqttClient subscriber = createPahoClient("subscriber");
+      subscriber.connect();
+      subscriber.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) {
+            logger.info("Message received from topic {}, message={}", topic, message);
+            latch.countDown();
+         }
+      });
+      subscriber.subscribe(topic, AT_LEAST_ONCE);
+
+      try (Socket socket = new Socket("localhost", getPort())) {
+         socket.setSoTimeout(3_000);
+         OutputStream out = socket.getOutputStream();
+         InputStream in = socket.getInputStream();
+
+         out.write(buildConnect("myClientId", topic, "foo"));
+         out.flush();
+
+         readConnack(in);
+
+         out.write(buildDisconnect(0xFF));
+         out.flush();
+
+         assertEquals(0xe0, readUnsignedByte(in), "broker should have sent a DISCONNECT");
+
+         int remainingLength = readVariableByteInteger(in);
+         assertTrue(remainingLength >= 1, "DISCONNECT should include a non-zero Reason Code");
+
+         int reasonCode = readUnsignedByte(in);
+         assertEquals(0x81, reasonCode, "expected Malformed Packet (0x81) reason code");
+
+         // drain any remaining variable header bytes
+         for (int i = 1; i < remainingLength; i++) {
+            readUnsignedByte(in);
+         }
+
+         // confirm the broker closed the socket after sending DISCONNECT
+         assertEquals(-1, in.read(), "broker should close the TCP connection after DISCONNECT");
+      }
+
+      assertTrue(latch.await(500, TimeUnit.MILLISECONDS));
    }
 }
