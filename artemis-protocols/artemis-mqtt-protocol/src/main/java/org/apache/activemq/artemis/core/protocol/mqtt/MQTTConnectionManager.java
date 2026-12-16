@@ -57,6 +57,11 @@ public class MQTTConnectionManager {
    }
 
    synchronized void connect(MqttConnectMessage connect, String validatedUser, String username, String password) throws Exception {
+      if (session.getStopped()) {
+         logger.debug("Ignoring CONNECT for client ID {} because its session was already stopped", session.getConnection().getClientID());
+         return;
+      }
+
       if (session.getVersion() == MQTTVersion.MQTT_5) {
          session.getConnection().setProtocolVersion(Byte.toString(MqttVersion.MQTT_5.protocolLevel()));
          String authenticationMethod = MQTTUtil.getProperty(String.class, connect.variableHeader().properties(), AUTHENTICATION_METHOD);

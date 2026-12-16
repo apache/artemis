@@ -59,7 +59,7 @@ public class MQTTSession {
 
    protected MQTTSessionState state;
 
-   private boolean stopped = false;
+   private volatile boolean stopped = false;
 
    private MQTTProtocolManager protocolManager;
 
@@ -104,13 +104,12 @@ public class MQTTSession {
       logger.debug("MQTT session created: {}", id);
    }
 
-   /*
-    * This method is only called by MQTTConnectionManager.connect
-    * which is synchronized with MQTTConnectionManager.disconnect
-    */
    void start() throws Exception {
+      if (stopped) {
+         logger.debug("Not starting MQTT session {} because it has already been stopped", this);
+         return;
+      }
       subscriptionManager.start();
-      stopped = false;
    }
 
    /*
@@ -120,41 +119,67 @@ public class MQTTSession {
    void stop(boolean failure) throws Exception {
       assert Thread.holdsLock(mqttConnectionManager) : "MQTT session may only be stopped while holding the lock on its connection manager";
 
-      state.setFailed(failure);
-
       if (!stopped) {
          protocolHandler.stop();
-         subscriptionManager.stop();
          mqttPublishManager.stop();
 
-         if (serverSession != null) {
-            serverSession.stop();
-            serverSession.close(failure);
-         }
+         final MQTTSessionState state = this.state;
+         synchronized (state) {
+            /*
+             * Another connection may have taken this client's state over (e.g. via link stealing) in which case the
+             * state - along with its subscriptions, their consumers, and its clean-up - belongs to that connection
+             * now, so this session must only tear down what is strictly its own.
+             */
+            if (!ownsState(state)) {
+               logger.debug("Leaving MQTT session state for {} alone because another session has taken it over", state.getClientId());
+               closeServerSession(failure);
+            } else {
+               state.setFailed(failure);
+               subscriptionManager.stop();
 
-         state.detach();
-         state.clearTopicAliases();
-         state.resetSendQuota();
-         state.clearCoreDeliveryInfo();
+               closeServerSession(failure);
 
-         if (getVersion() == MQTTVersion.MQTT_5) {
-            if (state.getClientSessionExpiryInterval() == 0) {
-               if (state.isWill() && failure) {
-                  // If the session expires the will message must be sent no matter the will delay
-                  sendWillMessage();
+               state.detach();
+               state.clearTopicAliases();
+               state.resetSendQuota();
+               state.clearCoreDeliveryInfo();
+
+               if (getVersion() == MQTTVersion.MQTT_5) {
+                  if (state.getClientSessionExpiryInterval() == 0) {
+                     if (state.isWill() && failure) {
+                        // If the session expires the will message must be sent no matter the will delay
+                        sendWillMessage();
+                     }
+                     stateManager.cleanUpAndUnregister(state);
+                  }
+               } else {
+                  if (state.isWill() && failure) {
+                     sendWillMessage();
+                  }
+                  if (isClean() || state.getClientSessionExpiryInterval() == 0) {
+                     stateManager.cleanUpAndUnregister(state);
+                  }
                }
-               stateManager.cleanUpAndUnregister(state);
-            }
-         } else {
-            if (state.isWill() && failure) {
-               sendWillMessage();
-            }
-            if (isClean() || state.getClientSessionExpiryInterval() == 0) {
-               stateManager.cleanUpAndUnregister(state);
             }
          }
       }
       stopped = true;
+   }
+
+   private void closeServerSession(boolean failure) throws Exception {
+      if (serverSession != null) {
+         serverSession.stop();
+         serverSession.close(failure);
+      }
+   }
+
+   /**
+    * {@return whether this session is the one currently attached to the given state; a session which hasn't attached
+    * yet carries a placeholder state which no other session can own}
+    */
+   private boolean ownsState(MQTTSessionState state) {
+      MQTTSession attached = state.getSession();
+      return attached == null || attached == this;
    }
 
    boolean getStopped() {
