@@ -28,7 +28,9 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -141,6 +143,9 @@ public final class ServerLocatorImpl implements ServerLocatorInternal, Discovery
    private transient ScheduledExecutorService scheduledThreadPool;
 
    private transient DiscoveryGroup discoveryGroup;
+
+   // Track DiscoveryGroups discarded via stop(0L) (non-blocking), so they're reaped on close()
+   private final Queue<DiscoveryGroup> pendingStopDiscoveryGroups = new ConcurrentLinkedQueue<>();
 
    private transient ConnectionLoadBalancingPolicy loadBalancingPolicy;
 
@@ -877,7 +882,10 @@ public final class ServerLocatorImpl implements ServerLocatorInternal, Discovery
                   // and we should ignore UDP restarts here.
                   if (!disableDiscoveryRetries) {
                      if (discoveryGroup != null) {
-                        discoveryGroup.stop();
+                        discoveryGroup.unregisterListener(this);
+                        // stop(0L) — skip thread join on reconnect retry to avoid blocking
+                        discoveryGroup.stop(0L);
+                        pendingStopDiscoveryGroups.add(discoveryGroup);
                      }
 
                      logger.debug("Restarting discovery");
@@ -1460,6 +1468,16 @@ public final class ServerLocatorImpl implements ServerLocatorInternal, Discovery
          }
       } else {
          staticConnector.disconnect();
+      }
+
+      DiscoveryGroup pendingStopDiscoveryGroup;
+      while ((pendingStopDiscoveryGroup = pendingStopDiscoveryGroups.poll()) != null) {
+         try {
+            pendingStopDiscoveryGroup.unregisterListener(this);
+            pendingStopDiscoveryGroup.stop();
+         } catch (Exception e) {
+            ActiveMQClientLogger.LOGGER.failedToStopDiscovery(e);
+         }
       }
 
       synchronized (connectingFactories) {
