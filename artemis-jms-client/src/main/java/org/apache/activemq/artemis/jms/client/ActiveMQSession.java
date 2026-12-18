@@ -76,6 +76,7 @@ import org.apache.activemq.artemis.selector.filter.FilterException;
 import org.apache.activemq.artemis.selector.impl.SelectorParser;
 import org.apache.activemq.artemis.utils.AutoCreateUtil;
 import org.apache.activemq.artemis.utils.CompositeAddress;
+import org.apache.activemq.artemis.utils.DestinationUtil;
 import org.apache.activemq.artemis.utils.SelectorTranslator;
 
 /**
@@ -1025,7 +1026,7 @@ public class ActiveMQSession implements QueueSession, TopicSession {
                                         SimpleString coreFilterString,
                                         AddressQuery response) throws ActiveMQException, JMSException {
       SimpleString queueName;
-      queueName = CompositeAddress.extractQueueName(dest.getSimpleAddress());
+      queueName = SimpleString.of(DestinationUtil.escape(CompositeAddress.extractQueueName(dest.getSimpleAddress()).toString()));
       if (!response.isExists() || !response.getQueueNames().contains(AutoCreateUtil.getCoreQueueName(session, dest.getSimpleAddress()))) {
          if (response.isAutoCreateQueues()) {
             try {

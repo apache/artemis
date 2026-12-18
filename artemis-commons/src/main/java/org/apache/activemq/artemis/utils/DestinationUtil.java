@@ -27,7 +27,7 @@ public class DestinationUtil {
 
    public static final char SEPARATOR = '.';
 
-   private static String escape(final String input) {
+   public static String escape(final String input) {
       if (input == null) {
          return "";
       }
