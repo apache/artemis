@@ -745,9 +745,11 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
                   throw ActiveMQMessageBundle.BUNDLE.invalidMaxConsumersUpdate(queueConfiguration.getName().toString(), queueConfiguration.getMaxConsumers(), consumerCount);
                }
             }
+
+            final SimpleString address = queue.getAddress();
+            final AddressInfo addressInfo = addressManager.getAddressInfo(address);
+
             if (queueConfiguration.getRoutingType() != null) {
-               final SimpleString address = queue.getAddress();
-               final AddressInfo addressInfo = addressManager.getAddressInfo(address);
                final EnumSet<RoutingType> addressRoutingTypes = addressInfo.getRoutingTypes();
                if (!addressRoutingTypes.contains(queueConfiguration.getRoutingType())) {
                   throw ActiveMQMessageBundle.BUNDLE.invalidRoutingTypeUpdate(queueConfiguration.getName().toString(), queueConfiguration.getRoutingType(), address.toString(), addressRoutingTypes);
@@ -825,12 +827,12 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
             }
 
             if (changed) {
-               final long txID = storageManager.generateID();
+               final Transaction transaction = new TransactionImpl(storageManager);
                try {
-                  storageManager.updateQueueBinding(txID, queueBinding);
-                  storageManager.commitBindings(txID);
+                  storageManager.updateQueueBinding(transaction, queueBinding, addressInfo);
+                  storageManager.commitBindings(transaction);
                } catch (Throwable throwable) {
-                  storageManager.rollback(txID);
+                  storageManager.rollback(transaction);
                   logger.warn(throwable.getMessage(), throwable);
                   throw throwable;
                }
@@ -1716,6 +1718,8 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
             continue;
          }
 
+         boolean pendingDelivery = store != null ? store.isDeliveryFrozen() : false;
+
          if (message.isDropped()) {
             // this should never happen
             // adding defensive code just in case
@@ -1723,8 +1727,13 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
          }
 
          int redistributionDeliveryCount = UNRESOLVED_REDISTRIBUTION_DELIVERY_COUNT;
-         final List<Queue> nonDurableQueues = entry.getValue().getNonDurableQueues();
-         if (!nonDurableQueues.isEmpty()) {
+         if (!entry.getValue().getNonDurableQueues().isEmpty()) {
+            final List<Queue> nonDurableQueues = entry.getValue().getNonDurableQueues();
+            if (pendingDelivery) {
+               // if pendingDelivery -> promote nonDurable queues to durable as they will need to be stored
+               entry.getValue().getDurableQueues().addAll(nonDurableQueues);
+               nonDurableQueues.clear();
+            }
             refs.ensureCapacity(nonDurableQueues.size());
             for (Queue queue : nonDurableQueues) {
                final MessageReference reference = MessageReference.Factory.createReference(message, queue);
@@ -1739,7 +1748,7 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
 
          final List<Queue> durableQueues = entry.getValue().getDurableQueues();
          if (!durableQueues.isEmpty()) {
-            processRouteToDurableQueues(message, context, deliveryTime, redistributionDeliveryCount, tx, durableQueues, refs);
+            processRouteToDurableQueues(message, context, deliveryTime, redistributionDeliveryCount, tx, durableQueues, refs, pendingDelivery);
             containsDurables = true;
          }
       }
@@ -1844,7 +1853,8 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
                                             final int inRedistributionDeliveryCount,
                                             final Transaction tx,
                                             final List<Queue> durableQueues,
-                                            final ArrayList<MessageReference> refs) throws Exception {
+                                            final ArrayList<MessageReference> refs,
+                                            boolean pendingDelivery) throws Exception {
       int redistributionDeliveryCount = inRedistributionDeliveryCount;
       final int durableQueuesCount = durableQueues.size();
       refs.ensureCapacity(durableQueuesCount);
@@ -1862,13 +1872,20 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
             reference.setScheduledDeliveryTime(deliveryTime);
          }
          redistributionDeliveryCount = applyRedistributionDeliveryCount(message, queue, reference, redistributionDeliveryCount);
-         refs.add(reference);
-         queue.refUp(reference);
+
+         if (pendingDelivery) {
+            if (queue.getStorageMessageReader() != null) {
+               queue.getStorageMessageReader().addPendingAfterStorage(1, reference.getMessage().getMemoryEstimate(), tx);
+            }
+         } else {
+            refs.add(reference);
+            queue.refUp(reference);
+         }
          if (message.isDurable()) {
-            storeDurableReference(storageManager, message, tx, queue, durableQueuesCount - 1 == i);
+            storeDurableReference(storageManager, message, tx, queue, pendingDelivery, durableQueuesCount - 1 == i);
             if (deliveryTime != null && deliveryTime > 0) {
                if (tx != null) {
-                  storageManager.updateScheduledDeliveryTimeTransactional(tx.getID(), reference);
+                  storageManager.updateScheduledDeliveryTimeTransactional(tx, reference);
                } else {
                   storageManager.updateScheduledDeliveryTime(reference);
                }
@@ -1879,22 +1896,23 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
 
    public static void storeDurableReference(StorageManager storageManager, Message message,
                           Transaction tx,
-                          Queue queue, boolean sync) throws Exception {
+                          Queue queue, boolean pendingDelivery, boolean sync) throws Exception {
       assert message.isDurable();
 
       final int durableRefCount = queue.durableUp(message);
       if (durableRefCount == 1) {
+         PagingStore pagingStore = queue.getPagingStore();
          if (tx != null) {
-            storageManager.storeMessageTransactional(tx.getID(), message);
+            storageManager.storeMessageTransactional(tx, pagingStore, message);
          } else {
-            storageManager.storeMessage(message);
+            storageManager.storeMessage(pagingStore, message);
          }
       }
       if (tx != null) {
-         storageManager.storeReferenceTransactional(tx.getID(), queue.getID(), message.getMessageID());
+         storageManager.storeReferenceTransactional(tx, queue.getID(), message.getMessageID(), pendingDelivery);
          tx.setContainsPersistent();
       } else {
-         storageManager.storeReference(queue.getID(), message.getMessageID(), sync);
+         storageManager.storeReference(queue.getID(), message.getMessageID(), pendingDelivery, sync);
       }
    }
 

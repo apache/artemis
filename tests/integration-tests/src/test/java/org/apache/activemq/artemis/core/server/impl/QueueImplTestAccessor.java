@@ -26,6 +26,9 @@ public class QueueImplTestAccessor {
    }
 
    public static PageIterator getPageIterator(QueueImpl queue) {
-      return queue.pageIterator;
+      if (queue.storageMessageReader instanceof PageStorageMessageReader) {
+         return ((PageStorageMessageReader) queue.storageMessageReader).getPageIterator();
+      }
+      return null;
    }
 }
