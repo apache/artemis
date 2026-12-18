@@ -879,11 +879,15 @@ public final class ChannelImpl implements Channel {
          if (logger.isTraceEnabled()) {
             logger.trace("RemotingConnectionID={} ChannelImpl::clearUpTo confirming {} towards {}", connection.getID(), packet, commandConfirmationHandler);
          }
-         if (commandConfirmationHandler != null) {
-            commandConfirmationHandler.commandConfirmed(packet);
-         }
-         if (responseAsyncCache != null) {
-            responseAsyncCache.handleResponse(packet);
+         // A packet tracked in responseAsyncCache gets its real outcome delivered by that cache once the actual
+         // response arrives (or via returnBlocking() if the connection fails first). Therefore, don't confirm it here.
+         if (!packet.isResponseAsync()) {
+            if (commandConfirmationHandler != null) {
+               commandConfirmationHandler.commandConfirmed(packet);
+            }
+            if (responseAsyncCache != null) {
+               responseAsyncCache.handleResponse(packet);
+            }
          }
       }
 
