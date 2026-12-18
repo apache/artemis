@@ -144,8 +144,8 @@ public interface ActiveMQServerLogger {
    @LogMessage(id = 221027, value = "Bridge {} is connected", level = LogMessage.Level.INFO)
    void bridgeConnected(BridgeImpl name);
 
-   @LogMessage(id = 221028, value = "Bridge is {}, will not retry", level = LogMessage.Level.INFO)
-   void bridgeWillNotRetry(String operation);
+   @LogMessage(id = 221028, value = "Bridge {} is {}, will not retry", level = LogMessage.Level.INFO)
+   void bridgeWillNotRetry(String name, String operation);
 
    @LogMessage(id = 221029, value = "Stopped bridge {}", level = LogMessage.Level.INFO)
    void bridgeStopped(String name);
@@ -1220,8 +1220,8 @@ public interface ActiveMQServerLogger {
    @LogMessage(id = 224054, value = "exception while stopping the replication manager", level = LogMessage.Level.ERROR)
    void errorStoppingReplicationManager(Throwable t);
 
-   @LogMessage(id = 224055, value = "Bridge Failed to ack", level = LogMessage.Level.ERROR)
-   void bridgeFailedToAck(Throwable t);
+   @LogMessage(id = 224055, value = "Bridge {} failed to handle send acknowledgement", level = LogMessage.Level.ERROR)
+   void bridgeFailedToHandleSendAck(String name, Throwable t);
 
    @LogMessage(id = 224056, value = "Primary server will not fail-back automatically", level = LogMessage.Level.ERROR)
    void autoFailBackDenied();

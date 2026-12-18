@@ -394,7 +394,7 @@ public class CorePluginTest extends JMSTestBase {
 
       assertEquals(1, server0.getClusterManager().getBridges().size());
       BridgeMetrics bridgeMetrics = server0.getClusterManager().getBridges().get("bridge1").getMetrics();
-      assertEquals(10, bridgeMetrics.getMessagesPendingAcknowledgement());
+      assertEquals(0, bridgeMetrics.getMessagesPendingAcknowledgement());
       assertEquals(10, bridgeMetrics.getMessagesAcknowledged());
 
       //verify plugin method calls

@@ -236,13 +236,13 @@ public class OnewayTwoNodeClusterTest extends ClusterTestBase {
       verifyNotReceive(0, 1);
 
       //half of the messages should be sent over bridge, other half was consumed by local consumer
-      verifyClusterMetrics(0, "cluster1", 5, 5);
+      verifyClusterMetrics(0, "cluster1", 0, 5);
 
       //Should be 0 as no messages were sent to the first broker
       verifyClusterMetrics(1, "clusterX", 0, 0);
 
       //5 messages were sent across the bridge to the second broker
-      verifyBridgeMetrics(0, "cluster1", servers[1].getClusterManager().getNodeId(), 5, 5);
+      verifyBridgeMetrics(0, "cluster1", servers[1].getClusterManager().getNodeId(), 0, 5);
    }
 
    @Test
