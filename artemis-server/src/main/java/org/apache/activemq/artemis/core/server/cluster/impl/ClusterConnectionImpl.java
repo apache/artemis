@@ -514,10 +514,12 @@ public final class ClusterConnectionImpl implements ClusterConnection, AfterConn
          logger.debug("Cluster connection being stopped for node{}, server = {} serverLocator = {}", nodeManager.getNodeId(), server, serverLocator);
       }
 
+      boolean clearBindings = shouldClearBindings();
+
       synchronized (this) {
          for (MessageFlowRecord record : records.values()) {
             try {
-               record.close();
+               record.close(clearBindings);
             } catch (Exception ignore) {
             }
          }
@@ -541,6 +543,16 @@ public final class ClusterConnectionImpl implements ClusterConnection, AfterConn
       });
 
       started = false;
+   }
+
+   /**
+    * Connections are still active and clients can still send messages while the server is shutting down, so keep the
+    * remote bindings in place and let those messages accumulate in the store-and-forward queue to be delivered once
+    * this server rejoins the cluster. Without them the post office has no route to the rest of the cluster and the
+    * messages are dropped.
+    */
+   private boolean shouldClearBindings() {
+      return server.getState() != ActiveMQServer.SERVER_STATE.STOPPING;
    }
 
    private void closeLocator(final ServerLocatorInternal locator) {
@@ -1241,16 +1253,23 @@ public final class ClusterConnectionImpl implements ClusterConnection, AfterConn
       }
 
       /*
-      * We should only ever close a record when the node itself has gone down or in the case of scale down where we know
-      * the node is being completely destroyed and in this case we will migrate to another server/Bridge.
-      */
+       * We should only ever close a record when the node itself has gone down or in the case of scale down where we know
+       * the node is being completely destroyed and in this case we will migrate to another server/Bridge.
+       */
       @Override
       public void close() throws Exception {
+         close(true);
+      }
+
+      @Override
+      public void close(boolean clearBindings) throws Exception {
          logger.trace("Stopping bridge {}", bridge);
 
          isClosed = true;
 
-         clearBindings();
+         if (clearBindings) {
+            clearBindings();
+         }
 
          if (disconnected) {
             bridge.disconnect();

@@ -28,6 +28,11 @@ public interface MessageFlowRecord extends MessageHandler {
 
    void close() throws Exception;
 
+   /**
+    * @param clearBindings whether to remove the {@link RemoteQueueBinding}s tracked by this record.
+    */
+   void close(boolean clearBindings) throws Exception;
+
    void serverDisconnected();
 
    boolean isClosed();
