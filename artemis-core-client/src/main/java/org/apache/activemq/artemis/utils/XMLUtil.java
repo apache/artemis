@@ -301,7 +301,11 @@ public final class XMLUtil {
                NamedNodeMap attributes = node.getAttributes();
                for (int j = 0; j < attributes.getLength(); j++) {
                   Node attribute = attributes.item(j);
-                  attribute.setTextContent(XMLUtil.replaceSystemPropsInString(attribute.getTextContent()));
+                  String original = attribute.getTextContent();
+                  String replaced = XMLUtil.replaceSystemPropsInString(original);
+                  if (!replaced.equals(original)) {
+                     attribute.setTextContent(replaced);
+                  }
                }
             }
             if (node.hasChildNodes()) {
