@@ -453,7 +453,7 @@ public class MQTTPublishManager {
          }
       }
 
-      int remainingLength = MQTTUtil.calculateRemainingLength(topic, mqttProperties, payload);
+      int remainingLength = MQTTUtil.calculateRemainingLength(topic, qos, mqttProperties, payload);
       MqttFixedHeader header = new MqttFixedHeader(MqttMessageType.PUBLISH, qos == 0 ? false : redelivery, MqttQoS.valueOf(qos), isRetain, remainingLength);
       MqttPublishVariableHeader varHeader = new MqttPublishVariableHeader(topic, packetId, mqttProperties);
       MqttPublishMessage publish = new MqttPublishMessage(header, varHeader, payload);

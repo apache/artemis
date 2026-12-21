@@ -452,18 +452,23 @@ public class MQTTUtil {
     * "The Variable Header of the PUBLISH Packet contains the following fields in the order:  Topic Name, Packet
     * Identifier, and Properties."
     */
-   public static int calculateRemainingLength(String topicName, MqttProperties properties, ByteBuf payload) {
+   public static int calculateRemainingLength(String topicName, int qos, MqttProperties properties, ByteBuf payload) {
       int size = 0;
 
       /*
        * https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc358219870
        * "The Variable Header component of many of the MQTT Control Packet types includes a Two Byte Integer Packet
        * Identifier field."
+       *
+       * https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901108
+       * "The Packet Identifier field is only present in PUBLISH packets where the QoS level is 1 or 2."
        */
       final int PACKET_ID_SIZE = 2;
 
-      size += PACKET_ID_SIZE;
-      size += ByteBufUtil.utf8Bytes(topicName);
+      if (qos > 0) {
+         size += PACKET_ID_SIZE;
+      }
+      size += calculateUtf8StringSize(topicName);
       size += calculatePublishPropertiesSize(properties);
       size += payload.resetReaderIndex().readableBytes();
 
@@ -496,14 +501,14 @@ public class MQTTUtil {
             }
             case CONTENT_TYPE, RESPONSE_TOPIC -> {
                yield calculateVariableByteIntegerSize(property.propertyId()) +
-                  ByteBufUtil.utf8Bytes(((MqttProperties.StringProperty) property).value());
+                  calculateUtf8StringSize(((MqttProperties.StringProperty) property).value());
             }
             case USER_PROPERTY -> {
                int userPropertySize = 0;
                for (MqttProperties.StringPair pair : ((MqttProperties.UserProperties) property).value()) {
                   userPropertySize += calculateVariableByteIntegerSize(property.propertyId());
-                  userPropertySize += ByteBufUtil.utf8Bytes(pair.key);
-                  userPropertySize += ByteBufUtil.utf8Bytes(pair.value);
+                  userPropertySize += calculateUtf8StringSize(pair.key);
+                  userPropertySize += calculateUtf8StringSize(pair.value);
                }
                yield userPropertySize;
             }
@@ -530,6 +535,15 @@ public class MQTTUtil {
     */
    public static int calculateMessageSize(MqttPublishMessage message) {
       return 1 + calculateVariableByteIntegerSize(message.fixedHeader().remainingLength()) + message.fixedHeader().remainingLength();
+   }
+
+   /*
+    * https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901010
+    * "Each of these strings is prefixed with a Two Byte Integer length field that gives the number of bytes in a UTF-8
+    * encoded string itself"
+    */
+   private static int calculateUtf8StringSize(String string) {
+      return 2 + ByteBufUtil.utf8Bytes(string);
    }
 
    // https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901011
