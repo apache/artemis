@@ -1974,16 +1974,22 @@ public class PostOfficeImpl implements PostOffice, NotificationListener, Binding
          assert !rejectDuplicates;
          return DuplicateCheckResult.NoDuplicateNotStartedTX;
       }
-      final boolean startedTX;
       if (context.getTransaction() == null) {
          // We need to store the duplicate id atomically with the message storage, so we need to create a tx for this
-         context.setTransaction(new TransactionImpl(storageManager));
-         startedTX = true;
-      } else {
-         startedTX = false;
+         final Transaction tx = new TransactionImpl(storageManager);
+         if (!cache.atomicVerify(duplicateIDBytes, tx)) {
+            if (rejectDuplicates) {
+               ActiveMQServerLogger.LOGGER.duplicateMessageDetected(message);
+               message.usageDown(); // this will cause large message delete
+               return DuplicateCheckResult.DuplicateNotStartedTX;
+            }
+            return DuplicateCheckResult.NoDuplicateNotStartedTX;
+         }
+         context.setTransaction(tx);
+         return DuplicateCheckResult.NoDuplicateStartedTX;
       }
-      cache.addToCache(duplicateIDBytes, context.getTransaction(), startedTX);
-      return startedTX ? DuplicateCheckResult.NoDuplicateStartedTX : DuplicateCheckResult.NoDuplicateNotStartedTX;
+      cache.addToCache(duplicateIDBytes, context.getTransaction(), false);
+      return DuplicateCheckResult.NoDuplicateNotStartedTX;
    }
 
    private DuplicateCheckResult checkBridgeDuplicateID(final Message message,
