@@ -271,7 +271,8 @@ public class MQTTUtil {
       message.setTimestamp(time);
       Integer messageExpiryInterval = getProperty(Integer.class, properties, PUBLICATION_EXPIRY_INTERVAL);
       if (messageExpiryInterval != null) {
-         message.setExpiration(time + (messageExpiryInterval * 1000));
+         // the Message Expiry Interval is a Four Byte Integer (i.e. unsigned) so convert to long to avoid overflow
+         message.setExpiration(time + Integer.toUnsignedLong(messageExpiryInterval) * 1000);
       }
 
       return message;

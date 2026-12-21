@@ -20,6 +20,9 @@ package org.apache.activemq.artemis.core.protocol.mqtt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
 
 import java.nio.charset.StandardCharsets;
 
@@ -28,6 +31,7 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.mqtt.MqttEncoder;
 import io.netty.handler.codec.mqtt.MqttFixedHeader;
+import io.netty.handler.codec.mqtt.MqttMessageBuilders;
 import io.netty.handler.codec.mqtt.MqttMessageType;
 import io.netty.handler.codec.mqtt.MqttProperties;
 import io.netty.handler.codec.mqtt.MqttPublishMessage;
@@ -35,7 +39,9 @@ import io.netty.handler.codec.mqtt.MqttPublishVariableHeader;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttVersion;
 import io.netty.util.AttributeKey;
+import org.apache.activemq.artemis.api.core.ICoreMessage;
 import org.apache.activemq.artemis.api.core.Pair;
+import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.config.WildcardConfiguration;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.junit.jupiter.api.Test;
@@ -231,5 +237,32 @@ public class MQTTUtilTest {
          channel.finishAndReleaseAll();
       }
       return calculatedSize;
+   }
+
+   @Test
+   public void testCreateServerMessageWithLargeMessageExpiryInterval() {
+      // the Message Expiry Interval is an unsigned 32-bit integer so test values around the int overflow boundaries
+      for (long messageExpiryInterval : new long[] {2_147_483L, 2_147_484L, 2_592_000L, Integer.MAX_VALUE, 0xFFFFFFFFL}) {
+         long before = System.currentTimeMillis();
+         ICoreMessage message = createServerMessageWithExpiryInterval((int) messageExpiryInterval);
+         long after = System.currentTimeMillis();
+
+         long expiration = message.getExpiration();
+         assertTrue(expiration >= before + messageExpiryInterval * 1000, "Unexpected expiration " + expiration + " for Message Expiry Interval " + messageExpiryInterval);
+         assertTrue(expiration <= after + messageExpiryInterval * 1000, "Unexpected expiration " + expiration + " for Message Expiry Interval " + messageExpiryInterval);
+      }
+   }
+
+   private static ICoreMessage createServerMessageWithExpiryInterval(int messageExpiryInterval) {
+      MqttProperties properties = new MqttProperties();
+      properties.add(new MqttProperties.IntegerProperty(MqttProperties.MqttPropertyType.PUBLICATION_EXPIRY_INTERVAL.value(), messageExpiryInterval));
+      MqttPublishMessage publish = MqttMessageBuilders.publish()
+         .topicName("a/b/c")
+         .qos(MqttQoS.AT_LEAST_ONCE)
+         .messageId(1)
+         .properties(properties)
+         .payload(Unpooled.EMPTY_BUFFER)
+         .build();
+      return MQTTUtil.createServerMessage(mock(MQTTSession.class, RETURNS_DEEP_STUBS), SimpleString.of("a.b.c"), publish);
    }
 }

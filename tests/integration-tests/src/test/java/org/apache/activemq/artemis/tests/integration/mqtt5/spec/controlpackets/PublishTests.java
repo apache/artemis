@@ -27,6 +27,7 @@ import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -993,6 +994,63 @@ public class PublishTests extends MQTT5TestSupport {
       consumer.connect(options);
       assertTrue(latch.await(1, TimeUnit.SECONDS));
       consumer.disconnect();
+   }
+
+   /**
+    * The Message Expiry Interval is a Four Byte Integer (i.e. unsigned 32-bit) so large values must not overflow and
+    * cause the message to expire immediately.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testLargeMessageExpiryInterval() throws Exception {
+      final String CONSUMER_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = this.getTopicName();
+      final long[] EXPIRY_INTERVALS = {2_147_484L, 0xFFFFFFFFL};
+
+      final CountDownLatch latch = new CountDownLatch(EXPIRY_INTERVALS.length);
+      final List<Long> receivedExpiryIntervals = Collections.synchronizedList(new ArrayList<>());
+      MqttClient consumer = createPahoClient(CONSUMER_ID);
+      MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
+         .cleanStart(false)
+         .sessionExpiryInterval(300L)
+         .build();
+      consumer.connect(options);
+      consumer.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) throws Exception {
+            receivedExpiryIntervals.add(message.getProperties().getMessageExpiryInterval());
+            latch.countDown();
+         }
+      });
+      consumer.subscribe(TOPIC, 1);
+      consumer.disconnect();
+
+      MqttClient producer = createPahoClient("producer");
+      producer.connect();
+      for (long expiryInterval : EXPIRY_INTERVALS) {
+         MqttMessage m = new MqttMessage();
+         MqttProperties props = new MqttProperties();
+         props.setMessageExpiryInterval(expiryInterval);
+         m.setProperties(props);
+         m.setQos(1);
+         m.setPayload("foo".getBytes(StandardCharsets.UTF_8));
+         producer.publish(TOPIC, m);
+      }
+      producer.disconnect();
+      producer.close();
+
+      Wait.assertEquals((long) EXPIRY_INTERVALS.length, () -> getSubscriptionQueue(TOPIC, CONSUMER_ID).getMessageCount(), 2000, 100);
+
+      consumer.connect(options);
+      assertTrue(latch.await(2, TimeUnit.SECONDS));
+      Wait.assertEquals(0L, () -> getSubscriptionQueue(TOPIC, CONSUMER_ID).getMessageCount(), 2000, 100);
+      consumer.disconnect();
+      consumer.close();
+
+      for (int i = 0; i < EXPIRY_INTERVALS.length; i++) {
+         long received = receivedExpiryIntervals.get(i);
+         assertTrue(received <= EXPIRY_INTERVALS[i] && received >= EXPIRY_INTERVALS[i] - DEFAULT_TIMEOUT_SEC, "Unexpected Message Expiry Interval: " + received);
+      }
    }
 
    /**
