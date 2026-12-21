@@ -21,6 +21,20 @@ package org.apache.activemq.artemis.core.protocol.mqtt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.nio.charset.StandardCharsets;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.mqtt.MqttEncoder;
+import io.netty.handler.codec.mqtt.MqttFixedHeader;
+import io.netty.handler.codec.mqtt.MqttMessageType;
+import io.netty.handler.codec.mqtt.MqttProperties;
+import io.netty.handler.codec.mqtt.MqttPublishMessage;
+import io.netty.handler.codec.mqtt.MqttPublishVariableHeader;
+import io.netty.handler.codec.mqtt.MqttQoS;
+import io.netty.handler.codec.mqtt.MqttVersion;
+import io.netty.util.AttributeKey;
 import org.apache.activemq.artemis.api.core.Pair;
 import org.apache.activemq.artemis.core.config.WildcardConfiguration;
 import org.apache.activemq.artemis.utils.RandomUtil;
@@ -161,5 +175,61 @@ public class MQTTUtilTest {
       assertEquals("+", MQTTUtil.getMqttTopicFromCoreAddress("$", customWildCardConfig));
       assertEquals("/", MQTTUtil.getMqttTopicFromCoreAddress("|", customWildCardConfig));
       assertEquals("#", MQTTUtil.getMqttTopicFromCoreAddress("!", customWildCardConfig));
+   }
+
+   @Test
+   public void testCalculateMessageSizeIncludesUtf8StringLengthPrefixes() {
+      MqttProperties properties = new MqttProperties();
+      properties.add(new MqttProperties.StringProperty(MqttProperties.MqttPropertyType.CONTENT_TYPE.value(), "application/json"));
+      MqttProperties.UserProperties userProperties = new MqttProperties.UserProperties();
+      userProperties.add("k1", "v1");
+      userProperties.add("k2", "v2");
+      properties.add(userProperties);
+
+      // the PUBLISH from ARTEMIS-6433 is 63 bytes on the wire
+      assertEquals(63, assertCalculatedSizeMatchesEncodedSize("rp/53b7403886/a/b", 2, properties, "m0"));
+   }
+
+   @Test
+   public void testCalculateMessageSizeMatchesEncodedSize() {
+      MqttProperties properties = new MqttProperties();
+      properties.add(new MqttProperties.IntegerProperty(MqttProperties.MqttPropertyType.PAYLOAD_FORMAT_INDICATOR.value(), 1));
+      properties.add(new MqttProperties.IntegerProperty(MqttProperties.MqttPropertyType.PUBLICATION_EXPIRY_INTERVAL.value(), 60));
+      properties.add(new MqttProperties.StringProperty(MqttProperties.MqttPropertyType.RESPONSE_TOPIC.value(), "response/topic"));
+      properties.add(new MqttProperties.BinaryProperty(MqttProperties.MqttPropertyType.CORRELATION_DATA.value(), new byte[]{1, 2, 3}));
+      properties.add(new MqttProperties.IntegerProperty(MqttProperties.MqttPropertyType.SUBSCRIPTION_IDENTIFIER.value(), 300));
+
+      for (int qos = 0; qos <= 2; qos++) {
+         assertCalculatedSizeMatchesEncodedSize("a/b/c", qos, properties, "payload");
+         assertCalculatedSizeMatchesEncodedSize("a/b/c", qos, new MqttProperties(), "");
+      }
+
+      // topic alias in use, so the topic name is empty
+      MqttProperties aliasProperties = new MqttProperties();
+      aliasProperties.add(new MqttProperties.IntegerProperty(MqttProperties.MqttPropertyType.TOPIC_ALIAS.value(), 1));
+      assertCalculatedSizeMatchesEncodedSize("", 1, aliasProperties, "payload");
+   }
+
+   private static int assertCalculatedSizeMatchesEncodedSize(String topic, int qos, MqttProperties properties, String payloadString) {
+      ByteBuf payload = Unpooled.copiedBuffer(payloadString, StandardCharsets.UTF_8);
+      int remainingLength = MQTTUtil.calculateRemainingLength(topic, qos, properties, payload);
+      MqttFixedHeader header = new MqttFixedHeader(MqttMessageType.PUBLISH, false, MqttQoS.valueOf(qos), false, remainingLength);
+      MqttPublishMessage publish = new MqttPublishMessage(header, new MqttPublishVariableHeader(topic, qos == 0 ? -1 : 1, properties), payload);
+      int calculatedSize = MQTTUtil.calculateMessageSize(publish);
+
+      EmbeddedChannel channel = new EmbeddedChannel(MqttEncoder.INSTANCE);
+      try {
+         channel.attr(AttributeKey.<MqttVersion>valueOf("NETTY_CODEC_MQTT_VERSION")).set(MqttVersion.MQTT_5);
+         channel.writeOutbound(publish);
+         ByteBuf encoded = channel.readOutbound();
+         try {
+            assertEquals(encoded.readableBytes(), calculatedSize);
+         } finally {
+            encoded.release();
+         }
+      } finally {
+         channel.finishAndReleaseAll();
+      }
+      return calculatedSize;
    }
 }
