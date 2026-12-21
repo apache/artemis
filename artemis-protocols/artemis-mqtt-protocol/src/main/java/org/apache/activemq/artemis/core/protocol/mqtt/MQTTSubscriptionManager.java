@@ -387,6 +387,9 @@ public class MQTTSubscriptionManager {
       removeSubscriptions(topics, enforceSecurity);
       String clientId = session.getState().getClientId();
       if (clientId != null) {
+         if (topics.isEmpty()) {
+            stateManager.removeDurableSubscriptionState(clientId);
+         }
          stateManager.clearPacketIdCorrelation(clientId);
       }
    }

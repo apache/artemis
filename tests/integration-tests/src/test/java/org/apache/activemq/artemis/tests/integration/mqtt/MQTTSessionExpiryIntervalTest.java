@@ -20,6 +20,7 @@ import java.lang.invoke.MethodHandles;
 import java.util.Arrays;
 import java.util.Collection;
 
+import org.apache.activemq.artemis.core.protocol.mqtt.MQTTUtil;
 import org.apache.activemq.artemis.tests.extensions.parameterized.ParameterizedTestExtension;
 import org.apache.activemq.artemis.tests.extensions.parameterized.Parameters;
 import org.apache.activemq.artemis.tests.util.Wait;
@@ -69,6 +70,24 @@ public class MQTTSessionExpiryIntervalTest extends MQTTTestSupport {
       connectionSub.disconnect();
 
       Wait.assertEquals(0, () -> getSessions().size(), 10000, 100);
+   }
+
+   @TestTemplate
+   @Timeout(60)
+   public void testSessionExpiryWithoutSubscriptionsRemovesDurableState() throws Exception {
+      final MQTT mqttPub = createMQTTConnection("MQTT-Pub-Client", false);
+
+      BlockingConnection connectionPub = mqttPub.blockingConnection();
+      connectionPub.connect();
+      connectionPub.publish("TopicA", new byte[0], QoS.AT_LEAST_ONCE, false);
+
+      assertEquals(1, getSessions().size());
+      Wait.assertEquals(sessionExpiryInterval > 0 ? 1L : 0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+
+      connectionPub.disconnect();
+
+      Wait.assertEquals(0, () -> getSessions().size(), 10000, 100);
+      Wait.assertEquals(0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
    }
 
    @Override
