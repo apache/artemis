@@ -17,6 +17,7 @@
 
 package org.apache.artemis.database.sql;
 
+import java.io.PrintStream;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -25,6 +26,14 @@ import java.util.List;
 import java.util.StringJoiner;
 
 public abstract class SQLProvider {
+
+   private String messagesTableName = "DB_MESSAGES";
+   private String refsTableName = "DB_REFERENCES";
+   private String addressTableName = "DB_ADDRESS";
+   private String queueTableName = "DB_QUEUE";
+   private String brokerDataTableName = "DB_BROKER_DATA";
+   private String configDataTableName = "DB_CONFIG_DATA";
+   private String prepTxTableName = "DB_PREP_TX";
 
    public Statement createStreamingStatement(Connection connection) throws SQLException {
       return connection.createStatement();
@@ -39,31 +48,116 @@ public abstract class SQLProvider {
    }
 
    public String getMessages() {
-      return "DB_MESSAGES";
+      return messagesTableName;
+   }
+
+   public SQLProvider setMessages(String messagesTableName) {
+      this.messagesTableName = messagesTableName;
+      return this;
    }
 
    public String getRefs() {
-      return "DB_REFERENCES";
+      return refsTableName;
+   }
+
+   public SQLProvider setRefs(String refsTableName) {
+      this.refsTableName = refsTableName;
+      return this;
    }
 
    public String getAddress() {
-      return "DB_ADDRESS";
+      return addressTableName;
+   }
+
+   public SQLProvider setAddress(String addressTableName) {
+      this.addressTableName = addressTableName;
+      return this;
    }
 
    public String getQueue() {
-      return "DB_QUEUE";
+      return queueTableName;
+   }
+
+   public SQLProvider setQueue(String queueTableName) {
+      this.queueTableName = queueTableName;
+      return this;
    }
 
    public String getBrokerData() {
-      return "DB_BROKER_DATA";
+      return brokerDataTableName;
+   }
+
+   public SQLProvider setBrokerData(String brokerDataTableName) {
+      this.brokerDataTableName = brokerDataTableName;
+      return this;
    }
 
    public String getConfigData() {
-      return "DB_CONFIG_DATA";
+      return configDataTableName;
+   }
+
+   public SQLProvider setConfigData(String configDataTableName) {
+      this.configDataTableName = configDataTableName;
+      return this;
    }
 
    public String getPrepTx() {
-      return "DB_PREP_TX";
+      return prepTxTableName;
+   }
+
+   public SQLProvider setPrepTx(String prepTxTableName) {
+      this.prepTxTableName = prepTxTableName;
+      return this;
+   }
+
+   public static SQLProvider create(String databaseType) {
+      return switch (databaseType.toLowerCase()) {
+         case "mysql", "mariadb" -> new MySQLSqlProvider();
+         case "oracle" -> new OracleSQLProvider();
+         case "postgresql", "postgres" -> new PostgreSQLProvider();
+         case "db2" -> new DB2SQLProvider();
+         case "mssql", "microsoft" -> new MSSQLProvider();
+         case "hsql", "hsqldb" -> new HsqlSQLProvider();
+         default -> throw new IllegalArgumentException("Unsupported database type: " + databaseType + ". Supported types: mysql, oracle, postgresql, db2, mssql, hsql");
+      };
+   }
+
+   public static SQLProvider createFromJdbcUrl(String jdbcUrl) {
+      if (jdbcUrl == null) {
+         throw new IllegalArgumentException("JDBC URL is null");
+      }
+      String url = jdbcUrl.toLowerCase();
+      if (url.startsWith("jdbc:mysql:") || url.startsWith("jdbc:mariadb:")) {
+         return new MySQLSqlProvider();
+      } else if (url.startsWith("jdbc:oracle:")) {
+         return new OracleSQLProvider();
+      } else if (url.startsWith("jdbc:postgresql:")) {
+         return new PostgreSQLProvider();
+      } else if (url.startsWith("jdbc:db2:")) {
+         return new DB2SQLProvider();
+      } else if (url.startsWith("jdbc:sqlserver:")) {
+         return new MSSQLProvider();
+      } else if (url.startsWith("jdbc:hsqldb:")) {
+         return new HsqlSQLProvider();
+      } else {
+         throw new IllegalArgumentException("Cannot determine database type from JDBC URL: " + jdbcUrl);
+      }
+   }
+
+   public void printSchema(PrintStream output) {
+      output.println(createMessages(getMessages()) + ";");
+      output.println();
+      output.println(createReferences(getRefs()) + ";");
+      output.println();
+      output.println(createAddress(getAddress()) + ";");
+      output.println();
+      output.println(createQueue(getQueue()) + ";");
+      output.println();
+      output.println(createGenericData(getBrokerData()) + ";");
+      output.println();
+      output.println(createGenericData(getConfigData()) + ";");
+      output.println();
+      output.println(createPrepTx(getPrepTx()) + ";");
    }
 
    public abstract String createMessages(String tableName);

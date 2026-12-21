@@ -138,7 +138,13 @@ public abstract class ParameterDBTestBase extends RealServerTestBase {
       return database.getConnection();
    }
 
+   private static final String[] BASE_TABLE_NAMES = {"MESSAGE", "LARGE_MESSAGES", "PAGE_STORE", "NODE_MANAGER", "BINDING", "BINDINGS", "MESSAGES", "DB_MESSAGES", "DB_REFERENCES", "DB_PAGE_DEFINITION", "DB_ADDRESS", "DB_QUEUE", "DB_PAGE", "DB_PAGE_REFERENCES", "DB_BROKER_DATA", "DB_CONFIG_DATA", "DB_PREP_TX"};
+
    public int dropDatabase() {
+      return dropDatabase(new String[0]);
+   }
+
+   public int dropDatabase(String... prefixes) {
       if (database == Database.POSTGRES) {
          try (Connection connection = getConnection()) {
             logger.info("Removing large objects on postgres");
@@ -159,8 +165,24 @@ public abstract class ParameterDBTestBase extends RealServerTestBase {
             }
             yield 1;
          }
-         default -> dropTables(new String[] {"MESSAGE", "LARGE_MESSAGES", "PAGE_STORE", "NODE_MANAGER", "BINDING", "BINDINGS", "MESSAGES", "DB_MESSAGES", "DB_REFERENCES", "DB_PAGE_DEFINITION", "DB_ADDRESS", "DB_QUEUE", "DB_PAGE", "DB_PAGE_REFERENCES", "DB_BROKER_DATA", "DB_CONFIG_DATA", "DB_PREP_TX"}, new String[] {"PAGE_STORE"});
+         default -> {
+            String[] tables = buildTableNames(prefixes);
+            yield dropTables(tables, new String[] {"PAGE_STORE"});
+         }
       };
+   }
+
+   private static String[] buildTableNames(String... prefixes) {
+      if (prefixes == null || prefixes.length == 0) {
+         return BASE_TABLE_NAMES;
+      }
+      List<String> allTables = new ArrayList<>(java.util.Arrays.asList(BASE_TABLE_NAMES));
+      for (String prefix : prefixes) {
+         for (String base : BASE_TABLE_NAMES) {
+            allTables.add(prefix + base);
+         }
+      }
+      return allTables.toArray(new String[0]);
    }
 
 

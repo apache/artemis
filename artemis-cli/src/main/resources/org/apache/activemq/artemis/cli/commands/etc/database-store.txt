@@ -13,6 +13,13 @@
             <large-message-table-name>${jdbcLargeMessages}</large-message-table-name>
             <page-store-table-name>${jdbcPageStore}</page-store-table-name>
             <node-manager-store-table-name>${jdbcNodeManager}</node-manager-store-table-name>
+            <references-table-name>${referencesTable}</references-table-name>
+            <address-table-name>${addressTable}</address-table-name>
+            <queue-table-name>${queueTable}</queue-table-name>
+            <broker-data-table-name>${brokerDataTable}</broker-data-table-name>
+            <config-data-table-name>${configDataTable}</config-data-table-name>
+            <prepared-tx-table-name>${preparedTXTable}</prepared-tx-table-name>
+            <init-schema>${initSchema}</init-schema>
             <jdbc-network-timeout>${jdbcNetworkTimeout}</jdbc-network-timeout>
             <jdbc-lock-renew-period>${jdbcLockRenewPeriod}</jdbc-lock-renew-period>
             <jdbc-lock-expiration>${jdbcLockExpiration}</jdbc-lock-expiration>

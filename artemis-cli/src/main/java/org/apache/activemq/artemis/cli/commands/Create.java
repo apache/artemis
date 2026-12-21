@@ -340,6 +340,12 @@ public class Create extends InstallAbstract {
    @Option(names = "--jdbc-node-manager-table-name", description = "Name of the jdbc node manager table.")
    private String jdbcNodeManager = ActiveMQDefaultConfiguration.getDefaultNodeManagerStoreTableName();
 
+   @Option(names = "--table-prefix", description = "Prefix applied to all database table names.")
+   private String tablePrefix = "";
+
+   @Option(names = "--skip-init-schema", description = "Do not automatically create the database schema on startup.")
+   private boolean skipInitSchema = false;
+
    @Option(names = "--jdbc-connection-url", description = "The URL used for the database connection.")
    private String jdbcURL = null;
 
@@ -754,11 +760,18 @@ public class Create extends InstallAbstract {
       if (jdbc) {
          configureJDBC(context);
 
-         filters.put("${jdbcBindings}", jdbcBindings);
-         filters.put("${jdbcMessages}", jdbcMessages);
-         filters.put("${jdbcLargeMessages}", jdbcLargeMessages);
-         filters.put("${jdbcPageStore}", jdbcPageStore);
-         filters.put("${jdbcNodeManager}", jdbcNodeManager);
+         filters.put("${jdbcBindings}", tablePrefix + jdbcBindings);
+         filters.put("${jdbcMessages}", tablePrefix + jdbcMessages);
+         filters.put("${jdbcLargeMessages}", tablePrefix + jdbcLargeMessages);
+         filters.put("${jdbcPageStore}", tablePrefix + jdbcPageStore);
+         filters.put("${jdbcNodeManager}", tablePrefix + jdbcNodeManager);
+         filters.put("${referencesTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultReferencesTableName());
+         filters.put("${addressTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultAddressTableName());
+         filters.put("${queueTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultQueueTableName());
+         filters.put("${brokerDataTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultBrokerDataTableName());
+         filters.put("${configDataTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultConfigDataTableName());
+         filters.put("${preparedTXTable}", tablePrefix + ActiveMQDefaultConfiguration.getDefaultPreparedTXTableName());
+         filters.put("${initSchema}", String.valueOf(!skipInitSchema));
          filters.put("${jdbcURL}", jdbcURL);
          filters.put("${jdbcClassName}", jdbcClassName);
          filters.put("${jdbcNetworkTimeout}", "" + jdbcNetworkTimeout);

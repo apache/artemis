@@ -2832,6 +2832,12 @@ public class ConfigurationImpl extends javax.security.auth.login.Configuration i
          sb.append("bindingsTableName=").append(dsc.getBindingsTableName()).append(",");
          sb.append("largeMessageTableName=").append(dsc.getLargeMessageTableName()).append(",");
          sb.append("pageStoreTableName=").append(dsc.getPageStoreTableName()).append(",");
+         sb.append("referencesTableName=").append(dsc.getReferencesTableName()).append(",");
+         sb.append("addressTableName=").append(dsc.getAddressTableName()).append(",");
+         sb.append("queueTableName=").append(dsc.getQueueTableName()).append(",");
+         sb.append("brokerDataTableName=").append(dsc.getBrokerDataTableName()).append(",");
+         sb.append("configDataTableName=").append(dsc.getConfigDataTableName()).append(",");
+         sb.append("preparedTXTableName=").append(dsc.getPreparedTXTableName()).append(",");
       } else {
          sb.append("journalDirectory=").append(journalDirectory).append(",");
          sb.append("bindingsDirectory=").append(bindingsDirectory).append(",");

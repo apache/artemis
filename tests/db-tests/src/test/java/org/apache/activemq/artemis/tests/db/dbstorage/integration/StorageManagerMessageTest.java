@@ -112,7 +112,8 @@ public class StorageManagerMessageTest extends AbstractStatementTest {
          }
 
          assertTrue(context.waitCompletion(5000));
-         Wait.assertEquals(1, () -> selectNumber(connection, "SELECT COUNT(*) FROM DB_MESSAGES WHERE LARGE_BODY IS NOT NULL"), 5000, 100);
+         String messagesTable = databaseProvider.getSqlProvider().getMessages();
+         Wait.assertEquals(1, () -> selectNumber(connection, "SELECT COUNT(*) FROM " + messagesTable + " WHERE LARGE_BODY IS NOT NULL"), 5000, 100);
 
          AtomicReference<Message> refMessage = new AtomicReference<>();
          MessagesJDBCQuery query = new MessagesJDBCQuery(databaseProvider, connection);

@@ -488,6 +488,21 @@ public final class ActiveMQDefaultConfiguration {
    // Default node manager store table name, used with Database storage type
    private static final String DEFAULT_NODE_MANAGER_STORE_TABLE_NAME = "NODE_MANAGER_STORE";
 
+   // Default table names for the new database storage (artemis-database-storage)
+   private static final String DEFAULT_REFERENCES_TABLE_NAME = "DB_REFERENCES";
+
+   private static final String DEFAULT_ADDRESS_TABLE_NAME = "DB_ADDRESS";
+
+   private static final String DEFAULT_QUEUE_TABLE_NAME = "DB_QUEUE";
+
+   private static final String DEFAULT_BROKER_DATA_TABLE_NAME = "DB_BROKER_DATA";
+
+   private static final String DEFAULT_CONFIG_DATA_TABLE_NAME = "DB_CONFIG_DATA";
+
+   private static final String DEFAULT_PREPARED_TX_TABLE_NAME = "DB_PREP_TX";
+
+   private static final boolean DEFAULT_DATABASE_INIT_SCHEMA = true;
+
    private static final int DEFAULT_JDBC_NETWORK_TIMEOUT = (int) TimeUnit.SECONDS.toMillis(20);
 
    private static final long DEFAULT_JDBC_LOCK_RENEW_PERIOD_MILLIS = TimeUnit.SECONDS.toMillis(4);
@@ -1624,6 +1639,34 @@ public final class ActiveMQDefaultConfiguration {
 
    public static String getDefaultNodeManagerStoreTableName() {
       return DEFAULT_NODE_MANAGER_STORE_TABLE_NAME;
+   }
+
+   public static String getDefaultReferencesTableName() {
+      return DEFAULT_REFERENCES_TABLE_NAME;
+   }
+
+   public static String getDefaultAddressTableName() {
+      return DEFAULT_ADDRESS_TABLE_NAME;
+   }
+
+   public static String getDefaultQueueTableName() {
+      return DEFAULT_QUEUE_TABLE_NAME;
+   }
+
+   public static String getDefaultBrokerDataTableName() {
+      return DEFAULT_BROKER_DATA_TABLE_NAME;
+   }
+
+   public static String getDefaultConfigDataTableName() {
+      return DEFAULT_CONFIG_DATA_TABLE_NAME;
+   }
+
+   public static String getDefaultPreparedTXTableName() {
+      return DEFAULT_PREPARED_TX_TABLE_NAME;
+   }
+
+   public static boolean getDefaultDatabaseInitSchema() {
+      return DEFAULT_DATABASE_INIT_SCHEMA;
    }
 
    public static int getDefaultJdbcNetworkTimeout() {

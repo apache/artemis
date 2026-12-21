@@ -2109,6 +2109,13 @@ public final class FileConfigurationParser extends XMLConfigurationUtil {
       conf.setLargeMessageTableName(getString(storeNode, "large-message-table-name", conf.getLargeMessageTableName(), NO_CHECK));
       conf.setPageStoreTableName(getString(storeNode, "page-store-table-name", conf.getPageStoreTableName(), NO_CHECK));
       conf.setNodeManagerStoreTableName(getString(storeNode, "node-manager-store-table-name", conf.getNodeManagerStoreTableName(), NO_CHECK));
+      conf.setReferencesTableName(getString(storeNode, "references-table-name", conf.getReferencesTableName(), NO_CHECK));
+      conf.setAddressTableName(getString(storeNode, "address-table-name", conf.getAddressTableName(), NO_CHECK));
+      conf.setQueueTableName(getString(storeNode, "queue-table-name", conf.getQueueTableName(), NO_CHECK));
+      conf.setBrokerDataTableName(getString(storeNode, "broker-data-table-name", conf.getBrokerDataTableName(), NO_CHECK));
+      conf.setConfigDataTableName(getString(storeNode, "config-data-table-name", conf.getConfigDataTableName(), NO_CHECK));
+      conf.setPreparedTXTableName(getString(storeNode, "prepared-tx-table-name", conf.getPreparedTXTableName(), NO_CHECK));
+      conf.setInitSchema(getBoolean(storeNode, "init-schema", conf.isInitSchema()));
       String jdbcConnectionUrl = getString(storeNode, "jdbc-connection-url", conf.getJdbcConnectionUrl(), NO_CHECK);
       if (jdbcConnectionUrl != null && !jdbcConnectionUrl.startsWith("jdbc:")) {
          jdbcConnectionUrl = PasswordMaskingUtil.resolveMask(jdbcConnectionUrl, mainConfig.getPasswordCodec());

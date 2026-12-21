@@ -273,7 +273,9 @@ public class DatabaseStorageManager extends AbstractStorageManager {
 
    private void initSchema() throws Exception {
 
-      databaseProvider.createSchema();
+      if (databaseConfiguration.isInitSchema()) {
+         databaseProvider.createSchema();
+      }
 
       logger.info("Timeout:: {}", databaseConfiguration.getDatabaseFlushPeriodNanos());
       dataManager = new DataManager(scheduledExecutorService, executorFactory.getExecutor(), executorService, databaseConfiguration.getDatabaseFlushPeriodNanos(), databaseProvider, batchSize, databaseConfiguration.getDatabaseConnections(), databaseConfiguration.getDatabaseMaxReadConnections(), databaseConfiguration.isPageJoinFetch(), databaseConfiguration::getDatabaseMaxRetries, databaseConfiguration::getDatabaseRetryIntervalMillis, this::criticalError);

@@ -29,6 +29,13 @@
             <message-table-name>MESSAGE_TABLE</message-table-name>
             <large-message-table-name>LARGE_MESSAGE_TABLE</large-message-table-name>
             <page-store-table-name>PAGE_STORE_TABLE</page-store-table-name>
+            <references-table-name>MY_REFERENCES</references-table-name>
+            <address-table-name>MY_ADDRESS</address-table-name>
+            <queue-table-name>MY_QUEUE</queue-table-name>
+            <broker-data-table-name>MY_BROKER_DATA</broker-data-table-name>
+            <config-data-table-name>MY_CONFIG_DATA</config-data-table-name>
+            <prepared-tx-table-name>MY_PREP_TX</prepared-tx-table-name>
+            <init-schema>false</init-schema>
             <jdbc-driver-class-name>org.hsqldb.jdbc.JDBCDriver</jdbc-driver-class-name>
          </database-store>
       </store>

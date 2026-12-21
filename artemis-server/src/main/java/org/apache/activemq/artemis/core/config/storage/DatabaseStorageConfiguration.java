@@ -41,6 +41,20 @@ public class DatabaseStorageConfiguration implements StoreConfiguration {
 
    private String nodeManagerStoreTableName = ActiveMQDefaultConfiguration.getDefaultNodeManagerStoreTableName();
 
+   private String referencesTableName = ActiveMQDefaultConfiguration.getDefaultReferencesTableName();
+
+   private String addressTableName = ActiveMQDefaultConfiguration.getDefaultAddressTableName();
+
+   private String queueTableName = ActiveMQDefaultConfiguration.getDefaultQueueTableName();
+
+   private String brokerDataTableName = ActiveMQDefaultConfiguration.getDefaultBrokerDataTableName();
+
+   private String configDataTableName = ActiveMQDefaultConfiguration.getDefaultConfigDataTableName();
+
+   private String preparedTXTableName = ActiveMQDefaultConfiguration.getDefaultPreparedTXTableName();
+
+   private boolean initSchema = ActiveMQDefaultConfiguration.getDefaultDatabaseInitSchema();
+
    private String jdbcConnectionUrl = ActiveMQDefaultConfiguration.getDefaultDatabaseUrl();
 
    private String jdbcUser;
@@ -144,6 +158,62 @@ public class DatabaseStorageConfiguration implements StoreConfiguration {
 
    public void setPageStoreTableName(String pageStoreTableName) {
       this.pageStoreTableName = pageStoreTableName;
+   }
+
+   public String getReferencesTableName() {
+      return referencesTableName;
+   }
+
+   public void setReferencesTableName(String referencesTableName) {
+      this.referencesTableName = referencesTableName;
+   }
+
+   public String getAddressTableName() {
+      return addressTableName;
+   }
+
+   public void setAddressTableName(String addressTableName) {
+      this.addressTableName = addressTableName;
+   }
+
+   public String getQueueTableName() {
+      return queueTableName;
+   }
+
+   public void setQueueTableName(String queueTableName) {
+      this.queueTableName = queueTableName;
+   }
+
+   public String getBrokerDataTableName() {
+      return brokerDataTableName;
+   }
+
+   public void setBrokerDataTableName(String brokerDataTableName) {
+      this.brokerDataTableName = brokerDataTableName;
+   }
+
+   public String getConfigDataTableName() {
+      return configDataTableName;
+   }
+
+   public void setConfigDataTableName(String configDataTableName) {
+      this.configDataTableName = configDataTableName;
+   }
+
+   public String getPreparedTXTableName() {
+      return preparedTXTableName;
+   }
+
+   public void setPreparedTXTableName(String preparedTXTableName) {
+      this.preparedTXTableName = preparedTXTableName;
+   }
+
+   public boolean isInitSchema() {
+      return initSchema;
+   }
+
+   public void setInitSchema(boolean initSchema) {
+      this.initSchema = initSchema;
    }
 
    public void setJdbcConnectionUrl(String jdbcConnectionUrl) {
@@ -332,6 +402,14 @@ public class DatabaseStorageConfiguration implements StoreConfiguration {
          } else {
             databaseProvider = new DatabaseProvider(getDataSource(), getJdbcUser(), getJdbcPassword());
          }
+         org.apache.artemis.database.sql.SQLProvider sqlProvider = databaseProvider.getSqlProvider();
+         sqlProvider.setMessages(getMessageTableName());
+         sqlProvider.setRefs(getReferencesTableName());
+         sqlProvider.setAddress(getAddressTableName());
+         sqlProvider.setQueue(getQueueTableName());
+         sqlProvider.setBrokerData(getBrokerDataTableName());
+         sqlProvider.setConfigData(getConfigDataTableName());
+         sqlProvider.setPrepTx(getPreparedTXTableName());
       }
       return databaseProvider;
    }
