@@ -257,6 +257,43 @@ public class MQTT5Test extends MQTT5TestSupport {
 
    @Test
    @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testCustomSessionExpiryInterval() throws Exception {
+      final String clientId = RandomUtil.randomUUIDString();
+      final String topic = RandomUtil.randomUUIDString();
+      MqttClient client = createPahoClient(clientId);
+      client.connect(new MqttConnectionOptionsBuilder().cleanStart(false).sessionExpiryInterval(1L).build());
+      client.subscribe(topic, AT_LEAST_ONCE);
+
+      Wait.assertEquals(1L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+      assertNotNull(getSubscriptionQueue(topic, clientId));
+
+      client.disconnect();
+      client.close();
+
+      Wait.assertFalse(() -> getSessionStates().containsKey(clientId), 5000, 100);
+      Wait.assertEquals(0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+      Wait.assertNull(() -> getSubscriptionQueue(topic, clientId), 2000, 100);
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testSessionExpiryWithoutSubscriptionsRemovesDurableState() throws Exception {
+      final String clientId = RandomUtil.randomUUIDString();
+      MqttClient client = createPahoClient(clientId);
+      client.connect(new MqttConnectionOptionsBuilder().cleanStart(false).sessionExpiryInterval(1L).build());
+      client.publish("myTopic", new byte[0], 1, false);
+
+      Wait.assertEquals(1L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+
+      client.disconnect();
+      client.close();
+
+      Wait.assertFalse(() -> getSessionStates().containsKey(clientId), 5000, 100);
+      Wait.assertEquals(0L, () -> server.locateQueue(MQTTUtil.MQTT_SESSION_STORE).getMessageCount(), 2000, 100);
+   }
+
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
    public void testEscapeUnsubscribeFilter() throws Exception {
       final String clientId1 = "one-" + RandomUtil.randomUUIDString();
       // "OR '1'='1'" would make any filter always evaluate to true
