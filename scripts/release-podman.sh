@@ -33,7 +33,9 @@ rm -Rf target/
 cd target/artemis/${VERSION}
 podman pull eclipse-temurin:25-jre-alpine
 podman pull eclipse-temurin:25-jre
-podman login
+podman login docker.io
+# start with new manifest lists because "podman build --manifest" adds to any existing list
+podman manifest rm --ignore localhost/artemis:${VERSION}-alpine localhost/artemis:${VERSION}
 podman build --platform linux/amd64,linux/arm64 --manifest localhost/artemis:${VERSION}-alpine -f ./docker/Dockerfile-alpine-25-jre .
 podman build --platform linux/amd64,linux/arm64 --manifest localhost/artemis:${VERSION} -f ./docker/Dockerfile-ubuntu-25-jre .
 podman manifest push --all localhost/artemis:${VERSION}-alpine docker://${REPO}/artemis:${VERSION}-alpine
