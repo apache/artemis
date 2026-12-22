@@ -929,6 +929,7 @@
                      <exclude>**/*.json</exclude>
                      <exclude>docs/resources/font-awesome/**/*</exclude>
                      <exclude>docs/user-manual/_diagrams/*.svg</exclude>
+                     <exclude>docs/user-manual/images/*.svg</exclude>
                      <exclude>docs/user-manual/02-27-00-scripts-profiles.diff</exclude>
                      <exclude>docs/user-manual/02-27-00-scripts-profiles-windows.diff</exclude>
                      <exclude>**/target/</exclude>
