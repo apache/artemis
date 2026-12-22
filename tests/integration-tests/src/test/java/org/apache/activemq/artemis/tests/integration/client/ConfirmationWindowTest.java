@@ -19,28 +19,38 @@
 package org.apache.activemq.artemis.tests.integration.client;
 
 import java.lang.invoke.MethodHandles;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.activemq.artemis.api.core.ActiveMQNotConnectedException;
 import org.apache.activemq.artemis.api.core.ActiveMQTransactionOutcomeUnknownException;
 import org.apache.activemq.artemis.api.core.ActiveMQUnBlockedException;
 import org.apache.activemq.artemis.api.core.Interceptor;
+import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.api.core.client.ClientMessage;
 import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
+import org.apache.activemq.artemis.api.core.client.SendAcknowledgementHandler;
 import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.core.protocol.core.Packet;
 import org.apache.activemq.artemis.core.protocol.core.impl.PacketImpl;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
+import org.apache.activemq.artemis.core.server.Queue;
 import org.apache.activemq.artemis.spi.core.protocol.RemotingConnection;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
 import org.apache.activemq.artemis.utils.RandomUtil;
+import org.apache.activemq.artemis.utils.Wait;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 public class ConfirmationWindowTest extends ActiveMQTestBase {
@@ -136,6 +146,78 @@ public class ConfirmationWindowTest extends ActiveMQTestBase {
          }
       } catch (ActiveMQTransactionOutcomeUnknownException | ActiveMQUnBlockedException | ActiveMQNotConnectedException e) {
          // expected
+      }
+   }
+
+   /**
+    * The confirmation window mechanism confirms packets by position (i.e. "the first N outstanding packets are
+    * confirmed") rather than by identity. This test verifies that if a packet requiring confirmation is dropped before
+    * the server ever confirms it, the client does not misattribute a later positional confirmation to it; its
+    * {@link SendAcknowledgementHandler} must only report the dropped message as failed, never as successfully sent.
+    */
+   @Test
+   public void testDroppedSendFalselyConfirmed() throws Exception {
+      // small enough that a handful of follow-up sends will trigger a confirmation
+      final int confirmationWindowSize = 1;
+
+      String queueName = RandomUtil.randomUUIDString();
+      server.createQueue(QueueConfiguration.of(queueName).setAddress(queueName).setRoutingType(RoutingType.ANYCAST));
+
+      // silently drop the first SESS_SEND packet so its message never actually reaches the queue and the server never
+      // confirms it, simulating a failure that bypasses the normal exception-response path entirely
+      server.getRemotingService().addIncomingInterceptor(new Interceptor() {
+         private boolean dropped = false;
+
+         @Override
+         public boolean intercept(Packet packet, RemotingConnection connection) {
+            if (!dropped && packet.getType() == PacketImpl.SESS_SEND) {
+               dropped = true;
+               log.info("Dropping first send");
+               return false;
+            }
+            return true;
+         }
+      });
+
+      ServerLocator locator = createNonHALocator(true);
+      locator.setConfirmationWindowSize(confirmationWindowSize);
+
+      try (ClientSessionFactory sessionFactory = locator.createSessionFactory()) {
+         ClientSession session = sessionFactory.createSession(true, true);
+         ClientProducer producer = session.createProducer(queueName);
+
+         AtomicReference<Boolean> acknowledged = new AtomicReference<>(false);
+         CountDownLatch confirmationReceived = new CountDownLatch(1);
+
+         ClientMessage droppedMessage = session.createMessage(true);
+         producer.send(droppedMessage, new SendAcknowledgementHandler() {
+            @Override
+            public void sendAcknowledged(Message message) {
+               acknowledged.set(true);
+               confirmationReceived.countDown();
+            }
+
+            @Override
+            public void sendFailed(Message message, Exception e) {
+               confirmationReceived.countDown();
+            }
+         });
+
+         // send enough follow-up messages to push the confirmation window past the dropped packet's position
+         for (int i = 0; i < 10; i++) {
+            producer.send(session.createMessage(true));
+         }
+
+         // the dropped message never gets a real response from the server, so closing the session must be what resolves
+         // its outstanding send acknowledgement, and it must resolve it as a failure
+         session.close();
+
+         assertTrue(confirmationReceived.await(5, TimeUnit.SECONDS), "never received a confirmation for the dropped message");
+         assertFalse(acknowledged.get(), "message was falsely acknowledged as sent after being silently dropped");
+
+         // the dropped message should never reach the queue
+         Queue serverQueue = server.locateQueue(queueName);
+         Wait.assertEquals(10, () -> getMessageCount(serverQueue), 5000);
       }
    }
 }
