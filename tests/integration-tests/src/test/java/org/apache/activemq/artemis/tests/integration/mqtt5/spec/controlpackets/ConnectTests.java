@@ -37,6 +37,7 @@ import org.apache.activemq.artemis.core.protocol.mqtt.MQTTInterceptor;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTReasonCodes;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTSessionState;
 import org.apache.activemq.artemis.core.protocol.mqtt.MQTTUtil;
+import org.apache.activemq.artemis.logs.AssertionLoggerHandler;
 import org.apache.activemq.artemis.tests.integration.mqtt5.MQTT5TestSupport;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.utils.Wait;
@@ -349,6 +350,54 @@ public class ConnectTests extends MQTT5TestSupport {
       client2.connect(options);
       client2.disconnect();
       assertFalse(latch.await(2, TimeUnit.SECONDS));
+   }
+
+   /*
+    * [MQTT-3.1.2-4] If a CONNECT packet is received with Clean Start is set to 1, the Client and Server MUST discard any
+    * existing Session and start a new Session.
+    *
+    * The discarded session's will must not have any impact on the new session, even if the new session ends immediately.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testWillDiscardedOnCleanStartWithNoSessionExpiry() throws Exception {
+      testWillDiscardedOnCleanStart(0L);
+   }
+
+   /*
+    * Same as above, but the new session is removed by the periodic scan once its session expiry interval elapses.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testWillDiscardedOnCleanStartWithSessionExpiry() throws Exception {
+      testWillDiscardedOnCleanStart(1L);
+   }
+
+   private void testWillDiscardedOnCleanStart(long sessionExpiryInterval) throws Exception {
+      final String CLIENT_ID = RandomUtil.randomUUIDString();
+
+      MqttClient client = createPahoClient(CLIENT_ID);
+      client.connect(new MqttConnectionOptionsBuilder()
+                        .cleanStart(true)
+                        .sessionExpiryInterval(60L)
+                        .will("/topic/foo", new MqttMessage(RandomUtil.randomBytes()))
+                        .build());
+      client.disconnect();
+      assertNotNull(getSessionStates().get(CLIENT_ID));
+
+      try (AssertionLoggerHandler loggerHandler = new AssertionLoggerHandler()) {
+         client.connect(new MqttConnectionOptionsBuilder()
+                           .cleanStart(true)
+                           .sessionExpiryInterval(sessionExpiryInterval)
+                           .build());
+         client.disconnectForcibly(0, 0, false);
+
+         // any will message is sent before the session state is removed
+         Wait.assertTrue(() -> getSessionStates().get(CLIENT_ID) == null, 5000, 100);
+         assertFalse(loggerHandler.findText("AMQ834003"));
+      }
+
+      client.close();
    }
 
    /*
