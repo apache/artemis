@@ -18,6 +18,7 @@ package org.apache.activemq.artemis.core.config.impl;
 
 import static org.apache.activemq.artemis.jdbc.store.sql.PropertySQLProvider.Factory.SQLDialect.ORACLE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,6 +52,24 @@ public class DatabaseStoreConfigurationTest extends ServerTestBase {
       assertEquals(StoreConfiguration.StoreType.DATABASE, storeConfiguration.getStoreType());
       assertEquals("sourcepassword", storeConfiguration.getDataSourceProperty("username"));
       assertEquals("targetpassword", storeConfiguration.getDataSourceProperty("password"));
+   }
+
+   @Test
+   public void databaseStorageConfigTest() throws Exception {
+      Configuration configuration = createConfiguration("database-storage-store-config.xml");
+      ActiveMQServerImpl server = new ActiveMQServerImpl(configuration);
+      DatabaseStorageConfiguration storeConfiguration = (DatabaseStorageConfiguration) server.getConfiguration().getStoreConfiguration();
+      assertEquals(StoreConfiguration.StoreType.NEW_DATABASE, storeConfiguration.getStoreType());
+      assertEquals(true, configuration.isDatabaseStorage());
+      assertEquals(10, storeConfiguration.getDatabaseConnections());
+      assertEquals(15, storeConfiguration.getDatabaseFlushPeriodNanos());
+      assertEquals("MY_REFERENCES", storeConfiguration.getReferencesTableName());
+      assertEquals("MY_ADDRESS", storeConfiguration.getAddressTableName());
+      assertEquals("MY_QUEUE", storeConfiguration.getQueueTableName());
+      assertEquals("MY_BROKER_DATA", storeConfiguration.getBrokerDataTableName());
+      assertEquals("MY_CONFIG_DATA", storeConfiguration.getConfigDataTableName());
+      assertEquals("MY_PREP_TX", storeConfiguration.getPreparedTXTableName());
+      assertFalse(storeConfiguration.isInitSchema());
    }
 
    @Test
