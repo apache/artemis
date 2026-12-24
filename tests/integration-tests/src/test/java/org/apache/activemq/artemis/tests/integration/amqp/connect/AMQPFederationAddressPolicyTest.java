@@ -2081,6 +2081,44 @@ public class AMQPFederationAddressPolicyTest extends AmqpClientTestSupport {
 
    @Test
    @Timeout(20)
+   public void testRemoteBrokerFailsConnectionOnDuplicateAddressPolicyFromControlLink() throws Exception {
+      server.start();
+
+      final ArrayList<String> includes = new ArrayList<>();
+      includes.add("address1");
+      includes.add("address2");
+      final ArrayList<String> excludes = new ArrayList<>();
+      includes.add("address3");
+
+      final FederationReceiveFromAddressPolicy policy =
+         new FederationReceiveFromAddressPolicy("test-address-policy",
+                                                true, true, 30_000L, 1000L, 1, true, false,
+                                                includes, excludes, null, null,
+                                                DEFAULT_WILDCARD_CONFIGURATION);
+
+      try (ProtonTestClient peer = new ProtonTestClient()) {
+         scriptFederationConnectToRemote(peer, "test");
+         peer.connect("localhost", AMQP_PORT);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.expectDisposition().withSettled(true).withState().accepted();
+
+         sendAddresPolicyToRemote(peer, policy, 1);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.expectClose().withError(AmqpError.INTERNAL_ERROR.toString()).respond();
+
+         sendAddresPolicyToRemote(peer, policy, 2);
+
+         peer.waitForScriptToComplete(5, TimeUnit.SECONDS);
+         peer.close();
+
+         server.stop();
+      }
+   }
+
+   @Test
+   @Timeout(20)
    public void testRemoteBrokerAcceptsAddressPolicyFromControlLinkWithTransformerConfiguration() throws Exception {
       server.start();
 
@@ -8443,6 +8481,10 @@ public class AMQPFederationAddressPolicyTest extends AmqpClientTestSupport {
    }
 
    private static void sendAddresPolicyToRemote(ProtonTestClient peer, FederationReceiveFromAddressPolicy policy) {
+      sendAddresPolicyToRemote(peer, policy, 1);
+   }
+
+   private static void sendAddresPolicyToRemote(ProtonTestClient peer, FederationReceiveFromAddressPolicy policy, int deliveryCounter) {
       final Map<String, Object> policyMap = new LinkedHashMap<>();
 
       policyMap.put(POLICY_NAME, policy.getPolicyName());
@@ -8473,7 +8515,7 @@ public class AMQPFederationAddressPolicyTest extends AmqpClientTestSupport {
          policyMap.put(POLICY_PROPERTIES_MAP, policy.getProperties());
       }
 
-      peer.remoteTransfer().withDeliveryId(0)
+      peer.remoteTransfer().withDeliveryId(--deliveryCounter)
                            .withMessageAnnotations().withAnnotation(OPERATION_TYPE.toString(), ADD_ADDRESS_POLICY)
                            .also()
                            .withBody().withValue(policyMap)
