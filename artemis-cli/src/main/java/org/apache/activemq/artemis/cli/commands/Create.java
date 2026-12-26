@@ -24,6 +24,7 @@ import java.io.StringWriter;
 import java.text.DecimalFormat;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
@@ -1072,7 +1073,7 @@ public class Create extends InstallAbstract {
          // default routing type to anycast if not specified
          String routingType = (seg.length == 2 ? seg[1].trim() : "anycast");
          try {
-            RoutingType.valueOf(routingType.toUpperCase());
+            RoutingType.valueOf(routingType.toUpperCase(Locale.ROOT));
          } catch (Exception e) {
             e.printStackTrace();
             getActionContext().err.println("Invalid routing type: " + routingType);
@@ -1089,7 +1090,7 @@ public class Create extends InstallAbstract {
          // default routing type to multicast if not specified
          String routingType = (seg.length == 2 ? seg[1].trim() : "multicast");
          try {
-            RoutingType.valueOf(routingType.toUpperCase());
+            RoutingType.valueOf(routingType.toUpperCase(Locale.ROOT));
          } catch (Exception e) {
             e.printStackTrace();
             getActionContext().err.println("Invalid routing type: " + routingType);
