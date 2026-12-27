@@ -200,7 +200,7 @@ Assisted-by: <AgentName>
 ```
 - Use `NO-JIRA` prefix ONLY for trivial changes (typos, small doc fixes)
 - Bug fixes and features require a JIRA ticket
-- Add `Assisted-by: <AgentName>` trailer when an AI agent contributed meaningfully to the work (implementation, bug fix, refactor). Omit it for trivial automation (formatting, rename, boilerplate generation).
+- Add `Assisted-by: <AgentName>` trailer when an AI agent contributed meaningfully to the work (implementation, bug fix, refactor). Omit it for trivial automation (formatting, rename, boilerplate generation). If the agent already adds a `Co-Authored-By:` trailer naming itself, that counts as the attribution and `Assisted-by:` is not needed.
 
 ### Javadoc / CheckStyle
 - All Javadoc must pass CheckStyle (enforced by `-Pdev` profile)
