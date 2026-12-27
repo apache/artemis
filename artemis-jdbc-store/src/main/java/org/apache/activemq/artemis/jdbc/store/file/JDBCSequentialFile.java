@@ -50,6 +50,8 @@ public class JDBCSequentialFile implements SequentialFile {
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
+   private static final int WRITE_QUEUE_CHUNK_SIZE = 8192;
+
    private final String filename;
 
    private final String extension;
@@ -75,7 +77,10 @@ public class JDBCSequentialFile implements SequentialFile {
 
    private final JDBCSequentialFileFactoryDriver dbDriver;
 
-   MpscUnboundedVarHandleArrayQueue<ScheduledWrite> writeQueue = new MpscUnboundedVarHandleArrayQueue<>(8192);
+   volatile MpscUnboundedVarHandleArrayQueue<ScheduledWrite> writeQueue;
+
+   // Guards writeQueue creation, enqueue, and idle release; pendingWrites covers in-flight JDBC writes and callbacks.
+   private final Object writeQueueLock = new Object();
 
    // Allows DB Drivers to cache meta data.
    private final Map<Object, Object> metaData = new ConcurrentHashMap<>();
@@ -228,18 +233,21 @@ public class JDBCSequentialFile implements SequentialFile {
 
 
    private void pollWrites() {
-      if (writeQueue.isEmpty()) {
+      final MpscUnboundedVarHandleArrayQueue<ScheduledWrite> queue = this.writeQueue;
+      if (queue == null || queue.isEmpty()) {
+         releaseWriteQueueIfIdle();
          return;
       }
 
-      logger.debug("polling {} elements on {}", writeQueue.size(), this.filename);
+      logger.debug("polling {} elements on {}", queue.size(), this.filename);
 
-      List<ScheduledWrite> writeList = new ArrayList<>(writeQueue.size()); // the size here is just an estimate
+      List<ScheduledWrite> writeList = new ArrayList<>(queue.size()); // the size here is just an estimate
 
-      byte[] bytes = extractBytes(writeList);
+      byte[] bytes = extractBytes(queue, writeList);
 
       jdbcWrite(bytes, null, true);
       writeList.forEach(this::doCallback);
+      releaseWriteQueueIfIdle();
    }
 
    /*
@@ -251,10 +259,10 @@ public class JDBCSequentialFile implements SequentialFile {
     * Also Notice that our PagingManager will make sure that this size wouldn't go beyond our page-size limit which we
     * also limit at the JDBC storage, which should be 100K.
     */
-   private byte[] extractBytes(List<ScheduledWrite> writeList) {
+   private byte[] extractBytes(MpscUnboundedVarHandleArrayQueue<ScheduledWrite> queue, List<ScheduledWrite> writeList) {
       int totalSize = 0;
       ScheduledWrite write;
-      while ((write = writeQueue.poll()) != null) {
+      while ((write = queue.poll()) != null) {
          writeList.add(write);
          totalSize += write.readable();
       }
@@ -283,9 +291,24 @@ public class JDBCSequentialFile implements SequentialFile {
 
    private void scheduleWrite(ScheduledWrite scheduledWrite) {
       logger.debug("offering {} bytes into {}", scheduledWrite.readable(), filename);
-      pendingWrites.countUp();
-      writeQueue.offer(scheduledWrite);
+      synchronized (writeQueueLock) {
+         if (writeQueue == null) {
+            writeQueue = new MpscUnboundedVarHandleArrayQueue<>(WRITE_QUEUE_CHUNK_SIZE);
+         }
+         pendingWrites.countUp();
+         writeQueue.offer(scheduledWrite);
+      }
       this.pageWriteScheduler.delay();
+   }
+
+   private void releaseWriteQueueIfIdle() {
+      if (!isOpen.get() && writeQueue != null) {
+         synchronized (writeQueueLock) {
+            if (!isOpen.get() && writeQueue != null && pendingWrites.getCount() == 0 && writeQueue.isEmpty()) {
+               writeQueue = null;
+            }
+         }
+      }
    }
 
    private void scheduleWrite(final ByteBuffer bytes, final IOCallback callback) {
@@ -410,6 +433,7 @@ public class JDBCSequentialFile implements SequentialFile {
       if (waitOnSync) {
          sync();
       }
+      releaseWriteQueueIfIdle();
       fileFactory.sequentialFileClosed(this);
    }
 
