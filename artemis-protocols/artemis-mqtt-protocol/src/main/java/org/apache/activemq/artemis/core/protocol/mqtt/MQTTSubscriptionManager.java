@@ -114,6 +114,11 @@ public class MQTTSubscriptionManager {
                    * Closing the existing consumer cancels its in-flight refs back to the queue so they are redelivered
                    * through the new consumer. Dropping the delivery state here ensures redelivery reuses the persisted
                    * packet ID correlations instead of creating new ones and leaking the old ones.
+                   *
+                   * The replacement is created before the old consumer is closed so that the queue never drops to zero
+                   * consumers and so that a failure to create it (e.g. CONSUME was revoked) leaves the existing
+                   * consumer intact. Both share the same consumer ID, so the old consumer is deregistered from the
+                   * session by identity rather than by ID alone, leaving the live replacement registered.
                    */
                   state.removeCoreDeliveryInfos(q.getName());
                   existingSub.setConsumer(createConsumer(q, qos, isNoLocal, existingConsumer.getID()));

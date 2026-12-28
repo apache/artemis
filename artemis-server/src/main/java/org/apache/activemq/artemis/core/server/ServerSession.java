@@ -66,6 +66,22 @@ public interface ServerSession extends SecurityAuth {
 
    boolean removeConsumer(long consumerID) throws Exception;
 
+   /**
+    * Removes {@code consumer} only if it is the consumer currently registered under {@code consumerID}.
+    * <p>
+    * A consumer ID may legitimately be reused while the consumer holding it is being replaced, in which case removing
+    * purely by ID would evict the live replacement. Callers that are closing a specific consumer should use this method
+    * rather than {@link #removeConsumer(long)}.
+    * <p>
+    * The default implementation ignores {@code consumer} and removes by ID alone. It exists only so that existing
+    * implementations of this interface keep compiling; implementations should override it.
+    *
+    * @return whether the consumer was registered under that ID and has been removed
+    */
+   default boolean removeConsumer(long consumerID, ServerConsumer consumer) throws Exception {
+      return removeConsumer(consumerID);
+   }
+
    List<Long> acknowledge(long consumerID, long messageID) throws Exception;
 
    void individualAcknowledge(long consumerID, long messageID) throws Exception;

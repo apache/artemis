@@ -683,7 +683,7 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
          messageQueue.deliverAsync();
       }
 
-      session.removeConsumer(id);
+      session.removeConsumer(id, this);
    }
 
    /**
