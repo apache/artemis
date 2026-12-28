@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -547,6 +548,49 @@ public class ConnectTests extends MQTT5TestSupport {
       Wait.assertEquals(0L, () -> getSubscriptionQueue(TOPIC, CONSUMER_ID).getMessageCount(), 2000, 100);
       Wait.assertEquals(0, () -> getProtocolManager().getStateManager().getPacketIdCorrelationSize(CONSUMER_ID), 2000, 100);
       Wait.assertNull(() -> getPubRecCache(CONSUMER_ID), 2000, 100);
+      consumer.disconnect();
+      consumer.close();
+   }
+
+   /*
+    * [MQTT-3.1.2-25] Where a Packet is too large to send, the Server MUST discard it without sending it and then behave
+    * as if it had completed sending that Application Message.
+    *
+    * The client never sees the Topic Alias of a discarded packet so the next packet must still carry the Topic Name.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testTopicAliasNotUsedAfterPacketDiscarded() throws Exception {
+      final String CONSUMER_ID = RandomUtil.randomUUIDString();
+      final String TOPIC = this.getTopicName();
+      final int SIZE = 1500;
+      final List<String> received = Collections.synchronizedList(new ArrayList<>());
+
+      MqttClient consumer = createPahoClient(CONSUMER_ID);
+      MqttConnectionOptions options = new MqttConnectionOptionsBuilder()
+         .maximumPacketSize((long) SIZE)
+         .topicAliasMaximum(2)
+         .build();
+      consumer.setCallback(new DefaultMqttCallback() {
+         @Override
+         public void messageArrived(String topic, MqttMessage message) {
+            received.add(topic + ":" + message.getProperties().getTopicAlias() + ":" + new String(message.getPayload(), StandardCharsets.UTF_8));
+         }
+      });
+      consumer.connect(options);
+      consumer.subscribe(TOPIC, 1);
+
+      MqttClient producer = createPahoClient(RandomUtil.randomUUIDString());
+      producer.connect();
+      producer.publish(TOPIC, new byte[SIZE], 1, false);
+      producer.publish(TOPIC, "first".getBytes(StandardCharsets.UTF_8), 1, false);
+      producer.publish(TOPIC, "second".getBytes(StandardCharsets.UTF_8), 1, false);
+      producer.disconnect();
+      producer.close();
+
+      // the first packet the client receives sets the mapping, later packets only have the alias
+      Wait.assertEquals(List.of(TOPIC + ":1:first", ":1:second"), () -> List.copyOf(received), 5000, 100);
+      assertTrue(consumer.isConnected());
       consumer.disconnect();
       consumer.close();
    }

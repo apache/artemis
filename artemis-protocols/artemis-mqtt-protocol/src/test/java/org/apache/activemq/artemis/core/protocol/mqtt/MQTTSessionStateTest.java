@@ -22,6 +22,7 @@ import org.apache.activemq.artemis.utils.RandomUtil;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class MQTTSessionStateTest {
@@ -54,6 +55,29 @@ public class MQTTSessionStateTest {
       MQTTSessionState mqttSessionState = createMqttSessionStateWithFullOutboundStore();
       // ensure we throw an exception when we try generate a new ID once the store is full
       assertThrows(IllegalStateException.class, () -> mqttSessionState.generatePacketId());
+   }
+
+   @Test
+   public void testRemovedServerTopicAliasIsReused() {
+      MQTTSessionState mqttSessionState = new MQTTSessionState(RandomUtil.randomUUIDString());
+      mqttSessionState.setClientTopicAliasMaximum(3);
+      assertEquals(1, mqttSessionState.addServerTopicAlias("a"));
+      assertEquals(2, mqttSessionState.addServerTopicAlias("b"));
+
+      mqttSessionState.removeServerTopicAlias("a");
+      mqttSessionState.removeServerTopicAlias("unknown");
+      assertNull(mqttSessionState.getServerTopicAlias("a"));
+
+      // every alias must belong to a single topic
+      assertEquals(1, mqttSessionState.addServerTopicAlias("c"));
+      assertEquals(3, mqttSessionState.addServerTopicAlias("d"));
+      assertNull(mqttSessionState.addServerTopicAlias("e"));
+      assertEquals(2, mqttSessionState.getServerTopicAlias("b"));
+
+      mqttSessionState.removeServerTopicAlias("c");
+      mqttSessionState.clearTopicAliases();
+      assertEquals(1, mqttSessionState.addServerTopicAlias("f"));
+      assertEquals(2, mqttSessionState.addServerTopicAlias("g"));
    }
 
    private static MQTTSessionState createMqttSessionStateWithFullOutboundStore() {
