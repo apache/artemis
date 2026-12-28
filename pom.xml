@@ -92,7 +92,7 @@
 
       <artemis-native-version>3.0.0</artemis-native-version>
       <artemis-console-version>1.8.0</artemis-console-version>
-      <karaf.version>4.4.13</karaf.version>
+      <karaf.version>4.4.14</karaf.version>
       <karaf.javase>${maven.compiler.target}</karaf.javase>
       <pax.exam.version>4.14.0</pax.exam.version>
       <commons.config.version>2.15.1</commons.config.version>
