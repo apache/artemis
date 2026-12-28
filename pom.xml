@@ -133,7 +133,7 @@
       <nimbus.jwt.version>10.11.1</nimbus.jwt.version>
 
       <!-- docs -->
-      <asciidoctor.maven.plugin.version>3.2.0</asciidoctor.maven.plugin.version>
+      <asciidoctor.maven.plugin.version>3.3.0</asciidoctor.maven.plugin.version>
       <asciidoctorj.pdf.version>2.3.28</asciidoctorj.pdf.version>
 
       <!-- this is basically for tests -->
