@@ -54,6 +54,9 @@ public interface ServerConsumer extends Consumer, ConsumerInfo {
 
    long getID();
 
+   /**
+    * {@return the ID of the connection this consumer belongs to; {@code null} if the consumer is already closed}
+    */
    Object getConnectionID();
 
    void close(boolean failed) throws Exception;

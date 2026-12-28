@@ -1936,7 +1936,13 @@ public class QueueControlImpl extends AbstractControl implements QueueControl {
 
                if (group.getValue() instanceof ServerConsumer serverConsumer) {
 
-                  JsonObjectBuilder obj = JsonLoader.createObjectBuilder().add("groupID", group.getKey().toString()).add("consumerID", serverConsumer.getID()).add("connectionID", serverConsumer.getConnectionID().toString()).add("sessionID", serverConsumer.getSessionID()).add("browseOnly", serverConsumer.isBrowseOnly()).add("creationTime", serverConsumer.getCreationTime());
+                  Object connectionID = serverConsumer.getConnectionID();
+                  if (connectionID == null) {
+                     // the consumer was closed in the meantime
+                     continue;
+                  }
+
+                  JsonObjectBuilder obj = JsonLoader.createObjectBuilder().add("groupID", group.getKey().toString()).add("consumerID", serverConsumer.getID()).add("connectionID", connectionID.toString()).add("sessionID", serverConsumer.getSessionID()).add("browseOnly", serverConsumer.isBrowseOnly()).add("creationTime", serverConsumer.getCreationTime());
 
                   jsonArray.add(obj);
                }
@@ -1981,10 +1987,15 @@ public class QueueControlImpl extends AbstractControl implements QueueControl {
          for (Consumer consumer : consumers) {
 
             if (consumer instanceof ServerConsumer serverConsumer) {
+               Object connectionID = serverConsumer.getConnectionID();
+               if (connectionID == null) {
+                  // the consumer was closed in the meantime
+                  continue;
+               }
                JsonObjectBuilder obj = JsonLoader.createObjectBuilder()
                        .add(ConsumerField.ID.getAlternativeName(), serverConsumer.getID())
                        .add(ConsumerField.SEQUENTIAL_ID.getAlternativeName(), serverConsumer.getSequentialID())
-                       .add(ConsumerField.CONNECTION.getAlternativeName(), serverConsumer.getConnectionID().toString())
+                       .add(ConsumerField.CONNECTION.getAlternativeName(), connectionID.toString())
                        .add(ConsumerField.SESSION.getAlternativeName(), serverConsumer.getSessionID())
                        .add(ConsumerField.BROWSE_ONLY.getName(), serverConsumer.isBrowseOnly())
                        .add(ConsumerField.CREATION_TIME.getName(), serverConsumer.getCreationTime())

@@ -52,8 +52,8 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
    public JsonObjectBuilder toJson(ServerConsumer consumer) {
       ServerSession session = server.getSessionByID(consumer.getSessionID());
       ActiveMQServerControlImpl serverControl = server.getActiveMQServerControl();
-      //if session is not available then consumer is not in valid state - ignore
-      if (session == null) {
+      //if session is not available or consumer is already closed then consumer is not in valid state - ignore
+      if (session == null || consumer.getConnectionID() == null) {
          return null;
       }
 
@@ -122,7 +122,9 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
    }
 
    public static String checkConsumerStatus(ServerConsumer consumer, ActiveMQServer server) {
-      if (server.getRemotingService() != null && server.getRemotingService().getConnection((consumer).getConnectionID()) == null) {
+      // the ID is null if the consumer has just been closed
+      Object connectionID = consumer.getConnectionID();
+      if (connectionID != null && server.getRemotingService() != null && server.getRemotingService().getConnection(connectionID) == null) {
          return CONSUMER_STATUS_ORPHANED;
       } else {
          return CONSUMER_STATUS_OK;

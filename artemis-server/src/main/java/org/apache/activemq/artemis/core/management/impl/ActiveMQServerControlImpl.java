@@ -112,7 +112,6 @@ import org.apache.activemq.artemis.core.server.ConnectorServiceFactory;
 import org.apache.activemq.artemis.core.server.Consumer;
 import org.apache.activemq.artemis.core.server.Divert;
 import org.apache.activemq.artemis.core.server.JournalType;
-import org.apache.activemq.artemis.core.server.MessageReference;
 import org.apache.activemq.artemis.core.server.Queue;
 import org.apache.activemq.artemis.core.server.ServerConsumer;
 import org.apache.activemq.artemis.core.server.ServerProducer;
@@ -2796,11 +2795,15 @@ public class ActiveMQServerControlImpl extends AbstractControl implements Active
    }
 
    private JsonObject toJSONObject(ServerConsumer consumer) throws Exception {
-      List<MessageReference> deliveringMessages = consumer.getDeliveringMessages();
+      Object connectionID = consumer.getConnectionID();
+      if (connectionID == null) {
+         // the consumer was closed in the meantime
+         return null;
+      }
       JsonObjectBuilder obj = JsonLoader.createObjectBuilder()
             .add(ConsumerField.ID.getAlternativeName(), consumer.getID())
             .add(ConsumerField.SEQUENTIAL_ID.getAlternativeName(), consumer.getSequentialID())
-            .add(ConsumerField.CONNECTION.getAlternativeName(), consumer.getConnectionID().toString())
+            .add(ConsumerField.CONNECTION.getAlternativeName(), connectionID.toString())
             .add(ConsumerField.SESSION.getAlternativeName(), consumer.getSessionID())
             .add(ConsumerField.QUEUE.getAlternativeName(), consumer.getQueue().getName().toString())
             .add(ConsumerField.BROWSE_ONLY.getName(), consumer.isBrowseOnly())
