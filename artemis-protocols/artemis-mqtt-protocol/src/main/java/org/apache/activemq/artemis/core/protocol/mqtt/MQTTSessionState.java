@@ -209,6 +209,7 @@ public class MQTTSessionState {
          packetIdGenerator.clear();
       }
       disconnectedTime = 0;
+      isWill = false;
       if (willMessage != null) {
          willMessage.clear();
          willMessage = null;

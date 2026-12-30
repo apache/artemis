@@ -22,6 +22,8 @@ import org.apache.activemq.artemis.utils.RandomUtil;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class MQTTSessionStateTest {
@@ -54,6 +56,16 @@ public class MQTTSessionStateTest {
       MQTTSessionState mqttSessionState = createMqttSessionStateWithFullOutboundStore();
       // ensure we throw an exception when we try generate a new ID once the store is full
       assertThrows(IllegalStateException.class, () -> mqttSessionState.generatePacketId());
+   }
+
+   @Test
+   public void testClearResetsWill() throws Exception {
+      MQTTSessionState mqttSessionState = new MQTTSessionState(RandomUtil.randomUUIDString());
+      mqttSessionState.setWill(true);
+      mqttSessionState.setWillTopic(RandomUtil.randomUUIDString());
+      mqttSessionState.clear();
+      assertFalse(mqttSessionState.isWill());
+      assertNull(mqttSessionState.getWillTopic());
    }
 
    private static MQTTSessionState createMqttSessionStateWithFullOutboundStore() {
