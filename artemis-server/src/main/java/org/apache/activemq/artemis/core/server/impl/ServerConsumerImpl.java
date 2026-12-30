@@ -100,7 +100,10 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
 
    private final int minLargeMessageSize;
 
+   // set to null once the consumer is closed; code that can run after that must read it once and check for null
    private ServerSession session;
+
+   private final String sessionName;
 
    protected final Object lock = new Object();
 
@@ -241,6 +244,8 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
 
       this.session = session;
 
+      this.sessionName = session.getName();
+
       this.binding = binding;
 
       messageQueue = binding.getQueue();
@@ -368,12 +373,13 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
 
    @Override
    public Object getConnectionID() {
-      return this.session.getConnectionID();
+      final ServerSession session = this.session;
+      return session == null ? null : session.getConnectionID();
    }
 
    @Override
    public String getSessionID() {
-      return this.session.getName();
+      return sessionName;
    }
 
    @Override
@@ -385,7 +391,8 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
    public List<MessageReference> getDeliveringMessages() {
       synchronized (lock) {
          int expectedSize = 0;
-         List<MessageReference> refsOnConsumer = session.getInTXMessagesForConsumer(this.id);
+         final ServerSession session = this.session;
+         List<MessageReference> refsOnConsumer = session == null ? null : session.getInTXMessagesForConsumer(this.id);
          if (refsOnConsumer != null) {
             expectedSize = refsOnConsumer.size();
          }
@@ -1561,30 +1568,34 @@ public class ServerConsumerImpl implements ServerConsumer, ReadyListener {
 
    @Override
    public String getSessionName() {
-      return this.session.getName();
+      return sessionName;
    }
 
    @Override
    public String getConnectionClientID() {
-      return this.session.getRemotingConnection().getClientID();
+      final ServerSession session = this.session;
+      return session == null ? null : session.getRemotingConnection().getClientID();
    }
 
    @Override
    public String getConnectionProtocolName() {
-      return this.session.getRemotingConnection().getProtocolName();
+      final ServerSession session = this.session;
+      return session == null ? null : session.getRemotingConnection().getProtocolName();
    }
 
    @Override
    public String getConnectionLocalAddress() {
-      return this.session.getRemotingConnection().getTransportConnection().getLocalAddress();
+      final ServerSession session = this.session;
+      return session == null ? null : session.getRemotingConnection().getTransportConnection().getLocalAddress();
    }
 
    @Override
    public String getConnectionRemoteAddress() {
-      if (this.session == null || this.session.getRemotingConnection() == null || this.session.getRemotingConnection().getTransportConnection() == null) {
+      final ServerSession session = this.session;
+      if (session == null || session.getRemotingConnection() == null || session.getRemotingConnection().getTransportConnection() == null) {
          return null;
       } else {
-         return this.session.getRemotingConnection().getTransportConnection().getRemoteAddress();
+         return session.getRemotingConnection().getTransportConnection().getRemoteAddress();
       }
    }
 
