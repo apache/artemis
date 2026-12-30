@@ -428,6 +428,7 @@ public class MQTTPublishManager {
 
       boolean isRetain = coreMessage.containsProperty(MQTT_MESSAGE_RETAIN_INITIAL_DISTRIBUTION_KEY);
       MqttProperties mqttProperties = null;
+      boolean topicAliasAdded = false;
 
       if (session.getVersion() == MQTTVersion.MQTT_5) {
          mqttProperties = getPublishProperties(coreMessage);
@@ -444,6 +445,7 @@ public class MQTTPublishManager {
             if (alias == null) {
                alias = session.getState().addServerTopicAlias(topic);
                if (alias != null) {
+                  topicAliasAdded = true;
                   mqttProperties.add(new MqttProperties.IntegerProperty(TOPIC_ALIAS.value(), alias));
                }
             } else {
@@ -467,6 +469,10 @@ public class MQTTPublishManager {
              * behave as if it had completed sending that Application Message
              */
             logger.debug("Not sending message {} to client as its size ({}) exceeds the max ({})", coreMessage, size, maxSize);
+            if (topicAliasAdded) {
+               // the client will never see this alias so it can't be used for the next message
+               session.getState().removeServerTopicAlias(topic);
+            }
             if (qos == 0) {
                return true;
             } else if (qos == 1 || qos == 2) {

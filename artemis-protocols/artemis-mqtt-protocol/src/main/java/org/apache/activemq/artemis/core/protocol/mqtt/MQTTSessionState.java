@@ -17,8 +17,10 @@
 package org.apache.activemq.artemis.core.protocol.mqtt;
 
 import java.lang.invoke.MethodHandles;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -103,6 +105,8 @@ public class MQTTSessionState {
    private Integer clientTopicAliasMaximum;
 
    private Map<String, Integer> serverTopicAliases;
+
+   private Deque<Integer> releasedServerTopicAliases;
 
    private Map<Integer, CoreDeliveryInfo> coreDeliveryInfos;
 
@@ -408,9 +412,14 @@ public class MQTTSessionState {
       this.clientTopicAliasMaximum = clientTopicAliasMaximum;
    }
 
-   public Integer addServerTopicAlias(String topicName) {
+   public synchronized Integer addServerTopicAlias(String topicName) {
       if (serverTopicAliases == null) {
          serverTopicAliases = new ConcurrentHashMap<>();
+      }
+      if (releasedServerTopicAliases != null && !releasedServerTopicAliases.isEmpty()) {
+         Integer releasedAlias = releasedServerTopicAliases.pop();
+         serverTopicAliases.put(topicName, releasedAlias);
+         return releasedAlias;
       }
       Integer alias = serverTopicAliases.size() + 1;
       if (alias <= clientTopicAliasMaximum) {
@@ -425,7 +434,21 @@ public class MQTTSessionState {
       return serverTopicAliases == null ? null : serverTopicAliases.get(topicName);
    }
 
-   public void clearTopicAliases() {
+   /**
+    * Forget an alias the client was never told about, e.g. because the packet that introduced it was discarded. The
+    * alias can then be used for another topic.
+    */
+   public synchronized void removeServerTopicAlias(String topicName) {
+      Integer alias = serverTopicAliases == null ? null : serverTopicAliases.remove(topicName);
+      if (alias != null) {
+         if (releasedServerTopicAliases == null) {
+            releasedServerTopicAliases = new ArrayDeque<>();
+         }
+         releasedServerTopicAliases.push(alias);
+      }
+   }
+
+   public synchronized void clearTopicAliases() {
       if (clientTopicAliases != null) {
          clientTopicAliases.clear();
          clientTopicAliases = null;
@@ -434,6 +457,7 @@ public class MQTTSessionState {
          serverTopicAliases.clear();
          serverTopicAliases = null;
       }
+      releasedServerTopicAliases = null;
    }
 
    public CoreDeliveryInfo getCoreDeliveryInfo(Integer packetId) {
