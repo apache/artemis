@@ -239,7 +239,8 @@ public class CompareUpgradeTest {
                                                        "<env name=\"ARTEMIS_INSTANCE\" value=", "\"" + windows + "\"/>",
                                                        "<env name=\"ARTEMIS_INSTANCE_ETC\" value=", "\"" + windowsETC + "\"/>",
                                                        "<env name=\"ARTEMIS_DATA_DIR\" value=", "\"" + windowsData + "\"/>",
-                                                       "<startargument>-Dhawtio.roles=", hawtioRoles + "</startargument>"
+                                                       "<startargument>-Dhawtio.roles=", hawtioRoles + "</startargument>",
+                                                       "<stopargument>-Dartemis.instance.etc=", "%ARTEMIS_INSTANCE_ETC%</stopargument>"
       );
 
       String home = result.get("<env name=\"ARTEMIS_HOME\" value=");
