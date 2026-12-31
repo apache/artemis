@@ -38,6 +38,10 @@ public class BridgeMetrics {
       MESSAGES_PENDING_ACKNOWLEDGEMENT_UPDATER.incrementAndGet(this);
    }
 
+   public void decrementMessagesPendingAcknowledgement() {
+      MESSAGES_PENDING_ACKNOWLEDGEMENT_UPDATER.decrementAndGet(this);
+   }
+
    public void incrementMessagesAcknowledged() {
       MESSAGES_ACKNOWLEDGED_UPDATER.incrementAndGet(this);
    }

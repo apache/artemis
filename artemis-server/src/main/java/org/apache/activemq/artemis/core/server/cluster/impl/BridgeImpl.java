@@ -85,7 +85,7 @@ import org.slf4j.LoggerFactory;
 public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowledgementHandler, ReadyListener, ClientProducerFlowCallback {
 
    public enum State {
-      STARTING, STARTED, PAUSING, PAUSED, STOPPING, STOPPED
+      STARTING, STARTED, PAUSING, PAUSED, STOPPING, STOPPED, QUIESCING, RECONNECTING
    }
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
@@ -261,14 +261,13 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
    public void start() throws Exception {
       statusLock.lock();
       try {
-         State localState = this.state;
-         if (localState == State.STARTING || localState == State.STARTED || localState == State.STOPPING || localState == State.PAUSING) {
-            logger.debug("Bridge {} state is {}. Ignoring call to start.", configuration.getName(), localState);
-            if (localState == State.STOPPING || localState == State.PAUSING) {
-               throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "started", localState);
-            } else {
-               return;
-            }
+         State s = this.state;
+         if (isShuttingDown(s)) {
+            throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "started", s);
+         }
+         if (isStarted(s)) {
+            logger.debug("Bridge {} state is {}. Ignoring call to start.", configuration.getName(), s);
+            return;
          }
 
          state = State.STARTING;
@@ -323,6 +322,9 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
          } catch (Exception e) {
             // There isn't much we can do besides log an error
             ActiveMQServerLogger.LOGGER.errorCancellingRefOnBridge(ref, e);
+         } finally {
+            pendingAcks.countDown();
+            metrics.decrementMessagesPendingAcknowledgement();
          }
       }
    }
@@ -380,14 +382,13 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
    public void stop() throws Exception {
       statusLock.lock();
       try {
-         State localState = state;
-         if (localState == State.STOPPING || localState == State.STOPPED || localState == State.PAUSING) {
-            logger.debug("Bridge {} state is {}. Ignoring call to stop.", configuration.getName(), localState);
-            if (localState == State.PAUSING) {
-               throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "stopped", localState);
-            } else {
-               return;
-            }
+         State s = state;
+         if (s == State.PAUSING) {
+            throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "stopped", s);
+         }
+         if (s == State.STOPPING || s == State.STOPPED || s == State.QUIESCING) {
+            logger.debug("Bridge {} state is {}. Ignoring call to stop.", configuration.getName(), s);
+            return;
          }
 
          state = State.STOPPING;
@@ -408,14 +409,13 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
    public void pause() throws Exception {
       statusLock.lock();
       try {
-         State localState = state;
-         if (localState == State.STOPPING || localState == State.STOPPED || localState == State.PAUSING || localState == State.PAUSED) {
-            logger.debug("Bridge {} state is {}. Ignoring call to pause.", configuration.getName(), localState);
-            if (localState == State.STOPPING || localState == State.STOPPED) {
-               throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "paused", localState);
-            } else {
-               return;
-            }
+         State s = state;
+         if (s == State.STOPPING || s == State.STOPPED) {
+            throw ActiveMQMessageBundle.BUNDLE.bridgeOperationCannotBeExecuted(configuration.getName(), "paused", s);
+         }
+         if (s == State.PAUSING || s == State.PAUSED || s == State.QUIESCING) {
+            logger.debug("Bridge {} state is {}. Ignoring call to pause.", configuration.getName(), s);
+            return;
          }
 
          state = State.PAUSING;
@@ -436,7 +436,16 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
    @Override
    public boolean isStarted() {
-      return state == State.STARTING || state == State.STARTED;
+      State s = state;
+      return isStarted(s);
+   }
+
+   private static boolean isStarted(State s) {
+      return s == State.STARTING || s == State.STARTED || s == State.RECONNECTING;
+   }
+
+   private static boolean isShuttingDown(State s) {
+      return s == State.STOPPING || s == State.PAUSING || s == State.QUIESCING;
    }
 
    @Override
@@ -470,24 +479,32 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
    @Override
    public void sendFailed(Message message, Exception e) {
-      ActiveMQServerLogger.LOGGER.bridgeFailedToSend(configuration.getName(), message.toString(), e.getClass().getSimpleName(), e.getMessage());
-      if (e instanceof ActiveMQAddressFullException) {
-         failed(e);
-      }
+      handleSendAcknowledgement(message, e);
    }
 
    @Override
    public void sendAcknowledged(final Message message) {
+      handleSendAcknowledgement(message, null);
+   }
+
+   private void handleSendAcknowledgement(Message message, Exception e) {
+      if (e == null) {
+         logger.debug("Bridge {} received confirmation for message {}", configuration.getName(), message);
+      } else {
+         ActiveMQServerLogger.LOGGER.bridgeFailedToSend(configuration.getName(), message.toString(), e.getClass().getSimpleName(), e.getMessage());
+         if (e instanceof ActiveMQAddressFullException) {
+            failed(e);
+         }
+      }
       OperationContext oldContext = OperationContextImpl.getContext();
 
       try {
          OperationContextImpl.setContext(bridgeContext);
-         logger.debug("Bridge {} received confirmation for message {}", configuration.getName(), message);
 
-         State localState = state;
-         if (localState == State.STARTED || localState == State.STOPPING || localState == State.PAUSING) {
+         State s = state;
+         // Any confirmation that arrives while QUIESCING is safer left alone for cancelRefs() to clean up
+         if (s == State.STARTED || s == State.STOPPING || s == State.PAUSING || s == State.RECONNECTING) {
             try {
-
                final MessageReference ref;
 
                synchronized (refs) {
@@ -495,24 +512,34 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
                }
 
                if (ref != null) {
-                  if (logger.isTraceEnabled()) {
-                     logger.trace("BridgeImpl::sendAcknowledged bridge {} Acking {} on queue {}", this, ref, ref.getQueue());
-                  }
-                  ref.getQueue().acknowledge(ref);
-                  pendingAcks.countDown();
-                  metrics.incrementMessagesAcknowledged();
+                  if (e == null) {
+                     if (logger.isTraceEnabled()) {
+                        logger.trace("BridgeImpl::handleSendAcknowledgement bridge {} acking {} on queue {}", this, ref, ref.getQueue());
+                     }
+                     ref.getQueue().acknowledge(ref);
+                     metrics.incrementMessagesAcknowledged();
+                     pendingAcks.countDown();
+                     metrics.decrementMessagesPendingAcknowledgement();
 
-                  if (server.hasBrokerBridgePlugins()) {
-                     server.callBrokerBridgePlugins(plugin -> plugin.afterAcknowledgeBridge(this, ref));
+                     if (server.hasBrokerBridgePlugins()) {
+                        server.callBrokerBridgePlugins(plugin -> plugin.afterAcknowledgeBridge(this, ref));
+                     }
+                  } else {
+                     if (logger.isTraceEnabled()) {
+                        logger.trace("BridgeImpl::handleSendAcknowledgement bridge {} cancelling {} on queue {}", this, ref, ref.getQueue());
+                     }
+                     ref.getQueue().cancel(ref, System.currentTimeMillis());
+                     pendingAcks.countDown();
+                     metrics.decrementMessagesPendingAcknowledgement();
                   }
                } else {
-                  logger.trace("BridgeImpl::sendAcknowledged bridge {} could not find reference for message {}", this, message);
+                  logger.trace("BridgeImpl::handleSendAcknowledgement bridge {} could not find reference for message {}", this, message);
                }
-            } catch (Exception e) {
-               ActiveMQServerLogger.LOGGER.bridgeFailedToAck(e);
+            } catch (Exception e1) {
+               ActiveMQServerLogger.LOGGER.bridgeFailedToHandleSendAck(configuration.getName(), e1);
             }
          } else {
-            logger.debug("Bridge {} state is {}. Ignoring call to sendAcknowledged.", configuration.getName(), localState);
+            logger.debug("Bridge {} state is {}. Ignoring call to handleSendAcknowledgement.", configuration.getName(), s);
          }
       } finally {
          OperationContextImpl.setContext(oldContext);
@@ -723,6 +750,13 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
          } else {
             ActiveMQServerLogger.LOGGER.bridgeConnectionFailed(failedOver);
          }
+      }
+
+      statusLock.lock();
+      try {
+         state = State.RECONNECTING;
+      } finally {
+         statusLock.unlock();
       }
 
       synchronized (connectionGuard) {
@@ -986,8 +1020,9 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
          return;
       }
 
-      if (state == State.STOPPING || state == State.PAUSING) {
-         ActiveMQServerLogger.LOGGER.bridgeWillNotRetry(state == State.STOPPING ? "stopping" : "pausing");
+      State s = state;
+      if (isShuttingDown(s)) {
+         ActiveMQServerLogger.LOGGER.bridgeWillNotRetry(configuration.getName(), s.toString());
          return;
       }
 
@@ -1038,7 +1073,8 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
       } catch (Throwable ignored) {
       }
 
-      if (state == State.STOPPING || state == State.STOPPED || state == State.PAUSING || state == State.PAUSED) {
+      State s = state;
+      if (s == State.STOPPING || s == State.STOPPED || s == State.PAUSING || s == State.PAUSED || s == State.QUIESCING) {
          return;
       }
 
@@ -1076,8 +1112,9 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
       @Override
       public void run() {
-         if (state == State.STOPPING || state == State.PAUSING) {
-            logger.debug("Bridge {} state is {}. Ignoring call to connect.", configuration.getName(), state);
+         State s = state;
+         if (isShuttingDown(s)) {
+            logger.debug("Bridge {} state is {}. Ignoring call to connect.", configuration.getName(), s);
             return;
          }
 
@@ -1093,7 +1130,9 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
             try {
                if (csf == null || csf.isClosed()) {
-                  if (state == State.STOPPING || state == State.PAUSING) {
+                  s = state;
+                  if (isShuttingDown(s)) {
+                     logger.debug("Bridge {} state is {}. Ignoring call to connect.", configuration.getName(), s);
                      return;
                   }
                   if (csf != null && csf.isClosed()) {
@@ -1147,8 +1186,9 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
                afterConnect();
 
                // stop()/pause() may have been invoked by another thread while the blocking calls above were in progress
-               if (state == State.STOPPING || state == State.PAUSING) {
-                  logger.debug("Bridge {} state is {}. Not completing connection.", configuration.getName(), state);
+               s = state;
+               if (isShuttingDown(s)) {
+                  logger.debug("Bridge {} state is {}. Not completing connection.", configuration.getName(), s);
                   return;
                }
 
@@ -1219,7 +1259,7 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
             statusLock.lock();
             try {
-               state = State.STOPPED;
+               state = State.QUIESCING;
             } finally {
                statusLock.unlock();
             }
@@ -1235,7 +1275,7 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
             }
 
             if (sessionConsumer != null) {
-               logger.debug("Cleaning up session {}", session);
+               logger.debug("Cleaning up sessionConsumer: {}", sessionConsumer);
                try {
                   sessionConsumer.close();
                   sessionConsumer = null;
@@ -1251,6 +1291,13 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
             synchronized (connectionGuard) {
                keepConnecting = true;
+            }
+
+            statusLock.lock();
+            try {
+               state = State.STOPPED;
+            } finally {
+               statusLock.unlock();
             }
 
             sendNotification(CoreNotificationType.BRIDGE_STOPPED);
@@ -1277,12 +1324,19 @@ public class BridgeImpl implements Bridge, SessionFailureListener, SendAcknowled
 
             statusLock.lock();
             try {
-               state = State.PAUSED;
+               state = State.QUIESCING;
             } finally {
                statusLock.unlock();
             }
 
             internalCancelReferences();
+
+            statusLock.lock();
+            try {
+               state = State.PAUSED;
+            } finally {
+               statusLock.unlock();
+            }
 
             sendNotification(CoreNotificationType.BRIDGE_STOPPED);
 
