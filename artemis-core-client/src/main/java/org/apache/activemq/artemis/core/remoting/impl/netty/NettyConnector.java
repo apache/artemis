@@ -68,6 +68,7 @@ import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.epoll.EpollEventLoopGroup;
 import io.netty.channel.epoll.EpollSocketChannel;
 import io.netty.channel.group.ChannelGroup;
+import io.netty.channel.group.ChannelGroupFuture;
 import io.netty.channel.group.DefaultChannelGroup;
 import io.netty.channel.kqueue.KQueueEventLoopGroup;
 import io.netty.channel.kqueue.KQueueSocketChannel;
@@ -102,6 +103,7 @@ import io.netty.resolver.NoopAddressResolverGroup;
 import io.netty.util.AttributeKey;
 import io.netty.util.ResourceLeakDetector;
 import io.netty.util.ResourceLeakDetector.Level;
+import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
@@ -167,6 +169,11 @@ public class NettyConnector extends AbstractConnector {
    public static final String ACTIVEMQ_REMOTING = "activemq-remoting";
 
    private static final AttributeKey<String> REMOTING_KEY = AttributeKey.valueOf(SEC_ACTIVEMQ_REMOTING_KEY);
+
+   /**
+    * How long {@link #close()} will wait for the channel group to close before giving up and logging a warning.
+    */
+   private static final int CLOSE_TIMEOUT_MILLIS = 10_000;
 
    // Default Configuration
    public static final Map<String, Object> DEFAULT_CONFIG;
@@ -860,7 +867,13 @@ public class NettyConnector extends AbstractConnector {
       }
 
       bootstrap = null;
-      channelGroup.close().awaitUninterruptibly();
+
+      ChannelGroupFuture closeFuture = channelGroup.close();
+      if (inEventLoop()) {
+         ActiveMQClientLogger.LOGGER.closingConnectorFromEventLoop();
+      } else if (!closeFuture.awaitUninterruptibly(CLOSE_TIMEOUT_MILLIS)) {
+         ActiveMQClientLogger.LOGGER.timeoutClosingNettyChannelGroup();
+      }
 
       // Shutdown the EventLoopGroup if no new task was added for 100ms or if
       // 3000ms elapsed.
@@ -873,6 +886,19 @@ public class NettyConnector extends AbstractConnector {
       }
 
       connections.clear();
+   }
+
+   private boolean inEventLoop() {
+      EventLoopGroup localGroup = group;
+      if (localGroup == null) {
+         return false;
+      }
+      for (EventExecutor executor : localGroup) {
+         if (executor.inEventLoop()) {
+            return true;
+         }
+      }
+      return false;
    }
 
    @Override

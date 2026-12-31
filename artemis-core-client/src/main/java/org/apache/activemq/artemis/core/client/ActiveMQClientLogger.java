@@ -263,6 +263,12 @@ public interface ActiveMQClientLogger {
    @LogMessage(id = 212081, value = "Soft failure checking the certificate [{}]: {}", level = LogMessage.Level.WARN)
    void softFailException(String certSubject, Exception e);
 
+   @LogMessage(id = 212082, value = "Timed out waiting for the netty channel group to close", level = LogMessage.Level.WARN)
+   void timeoutClosingNettyChannelGroup();
+
+   @LogMessage(id = 212083, value = "Closing the connector from one of its own netty event loop threads; not waiting for the channel group to close as that would deadlock the event loop", level = LogMessage.Level.WARN)
+   void closingConnectorFromEventLoop();
+
    @LogMessage(id = 214000, value = "Failed to call onMessage", level = LogMessage.Level.ERROR)
    void onMessageError(Throwable e);
 
