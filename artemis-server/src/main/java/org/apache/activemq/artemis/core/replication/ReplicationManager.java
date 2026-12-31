@@ -27,6 +27,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -141,7 +142,34 @@ public final class ReplicationManager implements ActiveMQComponent {
 
    private volatile boolean started;
 
+   /**
+    * When {@code true}, losing the replica does not complete the operations it did not confirm: they are held until
+    * {@link #stop(boolean) stop(true)} releases them, or abandoned by {@link #stop(boolean) stop(false)}.
+    */
+   private final boolean holdTokensOnReplicaLoss;
+
+   /**
+    * Only set when {@link #holdTokensOnReplicaLoss}: the replica is gone but the manager is still started, so that
+    * new operations keep waiting for a replication that only {@link #stop(boolean) stop(true)} can release.
+    */
+   private volatile boolean replicaLost;
+
+   /**
+    * Only set when {@link #holdTokensOnReplicaLoss}: {@link #stop(boolean) stop(true)} allowed the held operations to
+    * complete.
+    */
+   private volatile boolean heldTokensReleased;
+
+   // guarded by this
+   private boolean replicatingChannelStopped;
+
    private final Queue<OperationContext> pendingTokens = new ConcurrentLinkedQueue<>();
+
+   /**
+    * Only used when {@link #holdTokensOnReplicaLoss}: the replica may act on the notification that the primary is
+    * stopping by going away before confirming it, so the replica loss completes these instead of holding them.
+    */
+   private final Queue<OperationContext> primaryIsStoppingTokens = new ConcurrentLinkedQueue<>();
 
    private final ExecutorFactory ioExecutorFactory;
 
@@ -188,7 +216,22 @@ public final class ReplicationManager implements ActiveMQComponent {
                              final long timeout,
                              final long initialReplicationSyncTimeout,
                              final ExecutorFactory ioExecutorFactory) {
+      this(server, remotingConnection, timeout, initialReplicationSyncTimeout, ioExecutorFactory, false);
+   }
+
+   /**
+    * @param holdTokensOnReplicaLoss when {@code true}, operations the replica did not confirm before it was lost are
+    *                                not completed until {@link #stop(boolean) stop(true)}; {@link #stop(boolean)
+    *                                stop(false)} abandons them
+    */
+   public ReplicationManager(ActiveMQServer server,
+                             CoreRemotingConnection remotingConnection,
+                             final long timeout,
+                             final long initialReplicationSyncTimeout,
+                             final ExecutorFactory ioExecutorFactory,
+                             final boolean holdTokensOnReplicaLoss) {
       this.server = server;
+      this.holdTokensOnReplicaLoss = holdTokensOnReplicaLoss;
       this.ioExecutorFactory = ioExecutorFactory;
       this.initialReplicationSyncTimeout = initialReplicationSyncTimeout;
       this.replicatingChannel = remotingConnection.getChannel(CHANNEL_ID.REPLICATION.id, -1);
@@ -365,6 +408,15 @@ public final class ReplicationManager implements ActiveMQComponent {
       stop(true);
    }
 
+   /**
+    * Stops replicating.
+    * <p>
+    * When operations are held on replica loss, {@code clearTokens == true} releases them: they complete without the
+    * replica, which is only safe once the replica can no longer take over. {@code clearTokens == false} abandons them:
+    * they never complete, as the server is stopping without acknowledging them.
+    *
+    * @param clearTokens whether operations still waiting for the replica complete now
+    */
    public void stop(boolean clearTokens) throws Exception {
       synchronized (this) {
          if (!started) {
@@ -373,33 +425,123 @@ public final class ReplicationManager implements ActiveMQComponent {
          }
 
          started = false;
+         if (holdTokensOnReplicaLoss && clearTokens) {
+            heldTokensReleased = true;
+         }
       }
 
       if (logger.isTraceEnabled()) {
          logger.trace("stop(clearTokens={})", clearTokens, new Exception("Trace"));
       }
 
-      // This is to avoid the write holding a lock while we are trying to close it
+      try {
+         // This is to avoid the write holding a lock while we are trying to close it
+         stopReplicatingChannel();
+      } finally {
+         if (clearTokens) {
+            clearReplicationTokens();
+         }
+      }
+
+      destroyReplicaConnection();
+      remotingConnection = null;
+   }
+
+   /**
+    * Closes the replicating channel and cancels the slow replication check, once: both {@link #stop(boolean)} and
+    * {@link #holdOnReplicaLoss()} need it and can run concurrently.
+    */
+   private void stopReplicatingChannel() {
+      synchronized (this) {
+         if (replicatingChannelStopped) {
+            return;
+         }
+         replicatingChannelStopped = true;
+      }
+
       if (replicatingChannel != null) {
          replicatingChannel.close();
          replicatingChannel.getConnection().getTransportConnection().fireReady(true);
       }
 
+      final ScheduledFuture<?> slowReplicationChecker = this.slowReplicationChecker;
       if (slowReplicationChecker != null) {
          slowReplicationChecker.cancel(false);
-         slowReplicationChecker = null;
+         this.slowReplicationChecker = null;
       }
+   }
 
-      if (clearTokens) {
-         clearReplicationTokens();
-      }
-
-      RemotingConnection toStop = remotingConnection;
+   private void destroyReplicaConnection() {
+      final RemotingConnection toStop = remotingConnection;
       if (toStop != null) {
          toStop.removeFailureListener(failureListener);
          toStop.destroy();
       }
-      remotingConnection = null;
+   }
+
+   /**
+    * Stops replicating to a replica that is gone without completing the operations it did not confirm.
+    * <p>
+    * The manager stays started, so new operations keep being lined up and held as well, until {@link #stop(boolean)
+    * stop(true)} releases or {@link #stop(boolean) stop(false)} abandons them.
+    */
+   private void holdOnReplicaLoss() {
+      synchronized (this) {
+         if (!started || replicaLost) {
+            return;
+         }
+         replicaLost = true;
+      }
+
+      logger.debug("Replica lost: holding the operations it did not confirm until replication is stopped");
+
+      // a final synchronization waiting for the replica's acknowledgement must not wait any longer
+      synchronizationIsFinishedAcknowledgement.countDown();
+
+      stopReplicatingChannel();
+
+      // the replication stream owns the queue of requests not yet sent
+      try {
+         replicationStream.execute(() -> {
+            releaseReplicatedPackets(replicatePacketRequests);
+            OperationContext primaryIsStopping;
+            while ((primaryIsStopping = primaryIsStoppingTokens.poll()) != null) {
+               if (pendingTokens.remove(primaryIsStopping)) {
+                  primaryIsStopping.replicationDone();
+               }
+            }
+         });
+      } catch (RejectedExecutionException e) {
+         logger.debug("Unable to hold the requests not yet sent: they stay pending", e);
+      }
+
+      // the remoting connection is kept while started: lined up operations still read its version
+      destroyReplicaConnection();
+   }
+
+   /**
+    * Completes an operation the replica did not confirm, unless operations are held on replica loss and have not been
+    * released yet: then it is held until {@link #stop(boolean) stop(true)}. Notifying that the primary is stopping is
+    * never held: the replica would not confirm it anyway.
+    */
+   private void replicationDoneWithoutReplica(OperationContext context, Packet packet) {
+      if (!holdTokensOnReplicaLoss || isPrimaryIsStopping(packet)) {
+         context.replicationDone();
+         return;
+      }
+      pendingTokens.add(context);
+      // a release racing with this hold must not leave the operation pending
+      if (heldTokensReleased) {
+         clearReplicationTokens();
+      }
+   }
+
+   private boolean isReplicating() {
+      return started && !replicaLost;
+   }
+
+   private static boolean isPrimaryIsStopping(Packet packet) {
+      return packet.getType() == PacketImpl.REPLICATION_SCHEDULED_FAILOVER;
    }
 
    /**
@@ -410,8 +552,8 @@ public final class ReplicationManager implements ActiveMQComponent {
     */
    public void clearReplicationTokens() {
       logger.trace("clearReplicationTokens initiating");
-      while (!pendingTokens.isEmpty()) {
-         OperationContext ctx = pendingTokens.poll();
+      OperationContext ctx;
+      while ((ctx = pendingTokens.poll()) != null) {
          logger.trace("Calling ctx.replicationDone()");
          try {
             ctx.replicationDone();
@@ -461,10 +603,18 @@ public final class ReplicationManager implements ActiveMQComponent {
       if (lineUp) {
          repliToken.replicationLineUp();
       }
+      if (replicaLost) {
+         replicationDoneWithoutReplica(repliToken, packet);
+         packet.release();
+         if (done != null) {
+            done.countDown();
+         }
+         return repliToken;
+      }
       final ReplicatePacketRequest request = new ReplicatePacketRequest(packet, repliToken, done);
       replicatePacketRequests.add(request);
       replicationStream.execute(() -> {
-         if (started) {
+         if (isReplicating()) {
             sendReplicatedPackets(false);
          } else {
             releaseReplicatedPackets(replicatePacketRequests);
@@ -479,7 +629,7 @@ public final class ReplicationManager implements ActiveMQComponent {
       ReplicatePacketRequest req;
       while ((req = requests.poll()) != null) {
          req.packet.release();
-         req.context.replicationDone();
+         replicationDoneWithoutReplica(req.context, req.packet);
          if (req.done != null) {
             req.done.countDown();
          }
@@ -505,7 +655,11 @@ public final class ReplicationManager implements ActiveMQComponent {
          releaseReplicatedPackets(replicatePacketRequests);
          try {
             ActiveMQServerLogger.LOGGER.slowReplicationResponse();
-            stop();
+            if (holdTokensOnReplicaLoss) {
+               holdOnReplicaLoss();
+            } else {
+               stop();
+            }
          } catch (Exception e) {
             logger.warn(e.getMessage(), e);
          }
@@ -524,7 +678,7 @@ public final class ReplicationManager implements ActiveMQComponent {
       // We try to:
       // - save recursive calls of resume due to flushConnection
       // - saving flush pending writes *if* the OS hasn't notified that's writable again
-      if (awaitingResume || isFlushing || !started) {
+      if (awaitingResume || isFlushing || !isReplicating()) {
          return;
       }
       if (replicatePacketRequests.isEmpty()) {
@@ -596,6 +750,10 @@ public final class ReplicationManager implements ActiveMQComponent {
     */
    private void replicated() {
       assert checkEventLoop();
+      if (replicaLost) {
+         // held operations are no longer in sending order: a late response must not complete one the replica never had
+         return;
+      }
       OperationContext ctx = pendingTokens.poll();
 
       if (ctx == null) {
@@ -618,7 +776,11 @@ public final class ReplicationManager implements ActiveMQComponent {
          }
 
          try {
-            stop();
+            if (holdTokensOnReplicaLoss) {
+               holdOnReplicaLoss();
+            } else {
+               stop();
+            }
          } catch (Exception e) {
             ActiveMQServerLogger.LOGGER.errorStoppingReplication(e);
          }
@@ -673,7 +835,7 @@ public final class ReplicationManager implements ActiveMQComponent {
     * Sends the whole content of the file to be duplicated.
     */
    public void syncJournalFile(JournalFile jf, AbstractJournalStorageManager.JournalContent content) throws Exception {
-      if (!started) {
+      if (!isReplicating()) {
          return;
       }
       SequentialFile file = jf.getFile().cloneFile();
@@ -688,13 +850,13 @@ public final class ReplicationManager implements ActiveMQComponent {
    }
 
    public void syncLargeMessageFile(SequentialFile file, long size, long id) throws Exception {
-      if (started) {
+      if (isReplicating()) {
          sendLargeFile(null, null, id, file, size);
       }
    }
 
    public void syncPages(SequentialFile file, long id, SimpleString queueName) throws Exception {
-      if (started) {
+      if (isReplicating()) {
          sendLargeFile(null, queueName, id, file, Long.MAX_VALUE);
       }
    }
@@ -712,7 +874,7 @@ public final class ReplicationManager implements ActiveMQComponent {
                               final long id,
                               SequentialFile file,
                               long maxBytesToSend) throws Exception {
-      if (!started) {
+      if (!isReplicating()) {
          return;
       }
       if (!file.isOpen()) {
@@ -761,7 +923,7 @@ public final class ReplicationManager implements ActiveMQComponent {
                }
                packetsSent++;
 
-               if (lastPacket) {
+               if (lastPacket || replicaLost) {
                   break;
                }
             }
@@ -789,7 +951,7 @@ public final class ReplicationManager implements ActiveMQComponent {
                                     AbstractJournalStorageManager.JournalContent contentType,
                                     String nodeID,
                                     boolean allowsAutoFailBack) throws ActiveMQException {
-      if (started) {
+      if (isReplicating()) {
          sendReplicatePacket(new ReplicationStartSyncMessage(datafiles, contentType, nodeID, allowsAutoFailBack));
       }
    }
@@ -801,7 +963,7 @@ public final class ReplicationManager implements ActiveMQComponent {
     * live's {@code nodeID}.
     */
    public void sendSynchronizationDone(String nodeID, long initialReplicationSyncTimeout, IOCriticalErrorListener criticalErrorListener) throws ActiveMQReplicationTimeooutException {
-      if (started) {
+      if (isReplicating()) {
 
          if (logger.isTraceEnabled()) {
             logger.trace("sendSynchronizationDone ::{}, {}", nodeID, initialReplicationSyncTimeout);
@@ -810,7 +972,18 @@ public final class ReplicationManager implements ActiveMQComponent {
          synchronizationIsFinishedAcknowledgement.countUp();
          sendReplicatePacket(new ReplicationStartSyncMessage(nodeID, server.getNodeManager().getNodeActivationSequence()));
          try {
-            if (!synchronizationIsFinishedAcknowledgement.await(initialReplicationSyncTimeout)) {
+            // a replica lost before the count up above can no longer count it down
+            final boolean acknowledged = replicaLost || synchronizationIsFinishedAcknowledgement.await(initialReplicationSyncTimeout);
+            if (holdTokensOnReplicaLoss && (replicaLost || !acknowledged)) {
+               // the replica may have applied the synchronization without its acknowledgement arriving, so it may be
+               // able to take over: a failure here would release unconfirmed operations, only the activation decides
+               if (!replicaLost) {
+                  ActiveMQServerLogger.LOGGER.unableToStartReplication(ActiveMQMessageBundle.BUNDLE.replicationSynchronizationTimeout(initialReplicationSyncTimeout));
+                  holdOnReplicaLoss();
+               }
+               return;
+            }
+            if (!acknowledged) {
                ActiveMQReplicationTimeooutException exception = ActiveMQMessageBundle.BUNDLE.replicationSynchronizationTimeout(initialReplicationSyncTimeout);
 
                if (server != null) {
@@ -849,7 +1022,7 @@ public final class ReplicationManager implements ActiveMQComponent {
       List<Long> idsToSend;
       idsToSend = new ArrayList<>(largeMessages.keySet());
 
-      if (started) {
+      if (isReplicating()) {
          sendReplicatePacket(new ReplicationStartSyncMessage(idsToSend));
       }
    }
@@ -862,11 +1035,31 @@ public final class ReplicationManager implements ActiveMQComponent {
     */
    public OperationContext sendPrimaryIsStopping(final PrimaryStopping finalMessage) {
       logger.debug("PRIMARY IS STOPPING?!? message={} enabled={}", finalMessage, started);
-      if (started) {
+      if (isReplicating()) {
          logger.debug("PRIMARY IS STOPPING?!? message={} {}", finalMessage, started);
+         if (holdTokensOnReplicaLoss) {
+            return sendPrimaryIsStoppingOnOwnContext(finalMessage);
+         }
          return sendReplicatePacket(new ReplicationPrimaryIsStoppingMessage(finalMessage));
       }
       return null;
+   }
+
+   /**
+    * The replica may act on this notification by going away before confirming it: a context of its own lets the
+    * replica loss complete the notification without completing anything else.
+    */
+   private OperationContext sendPrimaryIsStoppingOnOwnContext(final PrimaryStopping finalMessage) {
+      final OperationContext callerContext = OperationContextImpl.getContext();
+      final OperationContext token = new OperationContextImpl(ioExecutorFactory.getExecutor());
+      primaryIsStoppingTokens.add(token);
+      OperationContextImpl.setContext(token);
+      try {
+         sendReplicatePacket(new ReplicationPrimaryIsStoppingMessage(finalMessage));
+      } finally {
+         OperationContextImpl.setContext(callerContext);
+      }
+      return token;
    }
 
    /**

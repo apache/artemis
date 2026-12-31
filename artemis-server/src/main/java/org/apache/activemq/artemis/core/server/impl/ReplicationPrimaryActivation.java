@@ -20,7 +20,6 @@ import javax.annotation.concurrent.GuardedBy;
 import java.lang.invoke.MethodHandles;
 import java.util.Objects;
 import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.activemq.artemis.api.core.ActiveMQAlreadyReplicatingException;
@@ -220,13 +219,15 @@ public class ReplicationPrimaryActivation extends PrimaryActivation implements D
          if (replicationManager != null) {
             throw new ActiveMQAlreadyReplicatingException();
          }
-         if (!activeMQServer.isStarted()) {
+         // a stopping server may still be replicating to a lost replica: a new one would release what it holds
+         if (!activeMQServer.isStarted() || stoppingServer.get()) {
             throw new ActiveMQIllegalStateException();
          }
          final ReplicationFailureListener listener = new ReplicationFailureListener();
          remotingConnection.addCloseListener(listener);
          remotingConnection.addFailureListener(listener);
-         final ReplicationManager replicationManager = new ReplicationManager(activeMQServer, remotingConnection, clusterConnection.getCallTimeout(), policy.getInitialReplicationSyncTimeout(), activeMQServer.getIOExecutorFactory());
+         // operations the replica did not confirm must wait for the activation sequence to advance on replica loss
+         final ReplicationManager replicationManager = new ReplicationManager(activeMQServer, remotingConnection, clusterConnection.getCallTimeout(), policy.getInitialReplicationSyncTimeout(), activeMQServer.getIOExecutorFactory(), true);
          this.replicationManager = replicationManager;
          replicationManager.start();
          final Thread replicatingThread = new Thread(() -> replicate(replicationManager, clusterConnection, isFailBackRequest, backupTransport));
@@ -242,6 +243,11 @@ public class ReplicationPrimaryActivation extends PrimaryActivation implements D
       try {
          final String nodeID = activeMQServer.getNodeID().toString();
          activeMQServer.getStorageManager().startReplication(replicationManager, activeMQServer.getPagingManager(), nodeID, isFailBackRequest && policy.isAllowAutoFailBack(), policy.getInitialReplicationSyncTimeout());
+
+         // the replica was lost before confirming the final synchronization: the replica loss handling cleans up
+         if (replicationManager.isSynchronizing()) {
+            return;
+         }
 
          clusterConnection.nodeAnnounced(System.currentTimeMillis(), nodeID, policy.getGroupName(), policy.getScaleDownGroupName(), new Pair<>(null, backupTransport), true);
 
@@ -384,19 +390,26 @@ public class ReplicationPrimaryActivation extends PrimaryActivation implements D
                if (replicationManager == null) {
                   return;
                }
+               boolean activationSequenceAdvanced = false;
                // we increment only if we are staying alive
                if (!stoppingServer.get() && STARTED.equals(activeMQServer.getState())) {
                   try {
                      ensureSequentialAccessToNodeData(activeMQServer.toString(), activeMQServer.getNodeManager(), distributedManager, logger);
+                     activationSequenceAdvanced = true;
                   } catch (Throwable fatal) {
                      logger.error("Unexpected exception: {} on attempted activation sequence increment; stopping server async", fatal.getLocalizedMessage(), fatal);
                      asyncStopServer();
                   }
                }
-               // this is going to stop the replication manager
-               final StorageManager storageManager = activeMQServer.getStorageManager();
-               if (storageManager != null) {
-                  storageManager.stopReplication();
+               if (activationSequenceAdvanced) {
+                  // the lost replica can no longer activate: stopping the replication manager releases what it held
+                  final StorageManager storageManager = activeMQServer.getStorageManager();
+                  if (storageManager != null) {
+                     storageManager.stopReplication();
+                  }
+               } else {
+                  // the lost replica may be active: the replication manager keeps holding until the storage stops
+                  logger.debug("Replica lost without advancing the activation sequence: unconfirmed operations are not completed");
                }
                replicationManager = null;
             }
@@ -427,9 +440,8 @@ public class ReplicationPrimaryActivation extends PrimaryActivation implements D
       if (replicationManager == null) {
          return;
       }
+      // operations the replica does not confirm are not completed on a timer: the storage abandons them on stop
       replicationManager.sendPrimaryIsStopping(ReplicationPrimaryIsStoppingMessage.PrimaryStopping.STOP_CALLED);
-      // this pool gets a 'hard' shutdown, no need to manage the Future of this Runnable.
-      activeMQServer.getScheduledPool().schedule(replicationManager::clearReplicationTokens, 30, TimeUnit.SECONDS);
    }
 
    @Override
