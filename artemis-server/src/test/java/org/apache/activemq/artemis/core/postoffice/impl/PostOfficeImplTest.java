@@ -16,7 +16,16 @@
  */
 package org.apache.activemq.artemis.core.postoffice.impl;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.activemq.artemis.api.core.Message;
@@ -27,6 +36,7 @@ import org.apache.activemq.artemis.core.paging.PagingStore;
 import org.apache.activemq.artemis.core.persistence.StorageManager;
 import org.apache.activemq.artemis.core.persistence.impl.journal.LargeServerMessageImpl;
 import org.apache.activemq.artemis.core.postoffice.QueueBinding;
+import org.apache.activemq.artemis.core.postoffice.RoutingStatus;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.ComponentConfigurationRoutingType;
 import org.apache.activemq.artemis.core.server.QueueFactory;
@@ -45,8 +55,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -511,5 +523,207 @@ public class PostOfficeImplTest {
       verify(mirrorController, never()).sendMessage(any(), any(), any());
       // refUp should be called on the target divert
       verify(targetDivertQueue, atLeast(1)).refUp(any());
+   }
+
+   @Test
+   public void testConcurrentNonTransactionalDuplicateIDSendsOnlyRouteOnce() throws Exception {
+      assertConcurrentNonTransactionalDuplicateIDSendsOnlyRouteOnce(false);
+      assertConcurrentNonTransactionalDuplicateIDSendsOnlyRouteOnce(true);
+   }
+
+   @Test
+   public void testAtomicVerifyCollisionHandlesRejectAndAllowDuplicateModes() throws Exception {
+      assertAtomicVerifyCollision(false, true);
+      assertAtomicVerifyCollision(true, true);
+      assertAtomicVerifyCollision(false, false);
+      assertAtomicVerifyCollision(true, false);
+   }
+
+   private void assertConcurrentNonTransactionalDuplicateIDSendsOnlyRouteOnce(boolean persistIDCache) throws Exception {
+      StorageManager storageManager = mock(StorageManager.class);
+      AtomicLong sequence = new AtomicLong(1L);
+      when(storageManager.generateID()).thenAnswer(invocation -> sequence.incrementAndGet());
+
+      ActiveMQServer server = mock(ActiveMQServer.class);
+      PagingManager pagingManager = mock(PagingManager.class);
+      PagingStore pagingStore = mock(PagingStore.class);
+      ManagementService managementService = mock(ManagementService.class);
+      QueueFactory queueFactory = mock(QueueFactory.class);
+      WildcardConfiguration wildcardConfiguration = new WildcardConfiguration().setRoutingEnabled(false);
+      HierarchicalRepository<AddressSettings> hierarchicalRepository = new HierarchicalObjectRepository<>();
+      hierarchicalRepository.setDefault(new AddressSettings());
+
+      PostOfficeImpl postOffice = new PostOfficeImpl(server, storageManager, pagingManager, queueFactory,
+                                                     managementService, 100, 100,
+                                                     wildcardConfiguration, 1000, persistIDCache, hierarchicalRepository);
+
+      SimpleString address = SimpleString.of("concurrentDupAddress");
+      when(pagingStore.getAddress()).thenReturn(address);
+      when(pagingManager.getPageStore(address)).thenReturn(pagingStore);
+
+      AtomicInteger routedCount = new AtomicInteger();
+      QueueImpl targetQueue = mock(QueueImpl.class);
+      when(targetQueue.getName()).thenReturn(address);
+      when(targetQueue.getAddress()).thenReturn(address);
+      doAnswer(invocation -> {
+         RoutingContext ctx = invocation.getArgument(1);
+         ctx.addQueue(address, targetQueue);
+         routedCount.incrementAndGet();
+         return null;
+      }).when(targetQueue).route(any(), any());
+      postOffice.addBinding(new LocalQueueBinding(address, targetQueue, RandomUtil.randomUUIDSimpleString()));
+
+      int threads = 6;
+      int rounds = 40;
+      ExecutorService executor = Executors.newFixedThreadPool(threads);
+      try {
+         for (int round = 0; round < rounds; round++) {
+            routedCount.set(0);
+            byte[] dupId = ("dup-" + persistIDCache + "-" + round).getBytes(StandardCharsets.UTF_8);
+            CyclicBarrier barrier = new CyclicBarrier(threads);
+            List<Message> messages = new ArrayList<>(threads);
+            List<RoutingContext> contexts = new ArrayList<>(threads);
+            for (int t = 0; t < threads; t++) {
+               Message msg = mock(Message.class);
+               when(msg.getAddressSimpleString()).thenReturn(address);
+               when(msg.getDuplicateIDBytes()).thenReturn(dupId);
+               when(msg.hasScheduledDeliveryTime()).thenReturn(false);
+               when(msg.isDurable()).thenReturn(false);
+               when(msg.isLargeMessage()).thenReturn(false);
+               messages.add(msg);
+               contexts.add(new RoutingContextImpl(null));
+            }
+            List<Future<RoutingStatus>> futures = new ArrayList<>(threads);
+            for (int t = 0; t < threads; t++) {
+               final Message msg = messages.get(t);
+               final RoutingContext ctx = contexts.get(t);
+               futures.add(executor.submit(() -> {
+                  barrier.await(10, TimeUnit.SECONDS);
+                  return postOffice.route(msg, ctx, false, true, null);
+               }));
+            }
+            int accepted = 0;
+            int duplicated = 0;
+            for (int t = 0; t < threads; t++) {
+               RoutingStatus status = futures.get(t).get(15, TimeUnit.SECONDS);
+               if (status == RoutingStatus.DUPLICATED_ID) {
+                  duplicated++;
+                  verify(messages.get(t)).usageDown();
+                  assertNull(contexts.get(t).getTransaction());
+               } else {
+                  assertEquals(RoutingStatus.OK, status);
+                  accepted++;
+                  verify(messages.get(t), never()).usageDown();
+                  assertNotNull(contexts.get(t).getTransaction());
+               }
+            }
+            assertEquals(1, accepted, "Exactly one concurrent send should be accepted (persistIDCache=" + persistIDCache + ", round=" + round + ")");
+            assertEquals(threads - 1, duplicated, "All other concurrent sends should be rejected as DUPLICATED_ID (persistIDCache=" + persistIDCache + ", round=" + round + ")");
+            assertEquals(1, routedCount.get(), "Exactly one message should be routed to the queue (persistIDCache=" + persistIDCache + ", round=" + round + ")");
+         }
+      } finally {
+         executor.shutdownNow();
+         assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+      }
+   }
+
+   private void assertAtomicVerifyCollision(boolean persistIDCache, boolean rejectDuplicates) throws Exception {
+      CyclicBarrier afterContainsBarrier = new CyclicBarrier(2);
+      AtomicInteger txIdCalls = new AtomicInteger();
+      AtomicLong sequence = new AtomicLong(1L);
+      StorageManager storageManager = mock(StorageManager.class);
+      when(storageManager.generateID()).thenAnswer(invocation -> {
+         if (txIdCalls.incrementAndGet() <= 2) {
+            afterContainsBarrier.await(10, TimeUnit.SECONDS);
+         }
+         return sequence.incrementAndGet();
+      });
+
+      ActiveMQServer server = mock(ActiveMQServer.class);
+      PagingManager pagingManager = mock(PagingManager.class);
+      PagingStore pagingStore = mock(PagingStore.class);
+      ManagementService managementService = mock(ManagementService.class);
+      QueueFactory queueFactory = mock(QueueFactory.class);
+      WildcardConfiguration wildcardConfiguration = new WildcardConfiguration().setRoutingEnabled(false);
+      HierarchicalRepository<AddressSettings> hierarchicalRepository = new HierarchicalObjectRepository<>();
+      hierarchicalRepository.setDefault(new AddressSettings());
+
+      PostOfficeImpl postOffice = new PostOfficeImpl(server, storageManager, pagingManager, queueFactory,
+                                                     managementService, 100, 100,
+                                                     wildcardConfiguration, 1000, persistIDCache, hierarchicalRepository);
+
+      SimpleString address = SimpleString.of("collisionDupAddress");
+      when(pagingStore.getAddress()).thenReturn(address);
+      when(pagingManager.getPageStore(address)).thenReturn(pagingStore);
+
+      AtomicInteger routedCount = new AtomicInteger();
+      QueueImpl targetQueue = mock(QueueImpl.class);
+      when(targetQueue.getName()).thenReturn(address);
+      when(targetQueue.getAddress()).thenReturn(address);
+      doAnswer(invocation -> {
+         RoutingContext ctx = invocation.getArgument(1);
+         ctx.addQueue(address, targetQueue);
+         routedCount.incrementAndGet();
+         return null;
+      }).when(targetQueue).route(any(), any());
+      postOffice.addBinding(new LocalQueueBinding(address, targetQueue, RandomUtil.randomUUIDSimpleString()));
+
+      byte[] dupId = ("collision-" + persistIDCache + "-" + rejectDuplicates).getBytes(StandardCharsets.UTF_8);
+      List<Message> messages = new ArrayList<>(2);
+      List<RoutingContext> contexts = new ArrayList<>(2);
+      for (int i = 0; i < 2; i++) {
+         Message msg = mock(Message.class);
+         when(msg.getAddressSimpleString()).thenReturn(address);
+         when(msg.getDuplicateIDBytes()).thenReturn(dupId);
+         when(msg.hasScheduledDeliveryTime()).thenReturn(false);
+         when(msg.isDurable()).thenReturn(false);
+         when(msg.isLargeMessage()).thenReturn(false);
+         messages.add(msg);
+         contexts.add(new RoutingContextImpl(null));
+      }
+
+      ExecutorService executor = Executors.newFixedThreadPool(2);
+      try {
+         List<Future<RoutingStatus>> futures = new ArrayList<>(2);
+         for (int i = 0; i < 2; i++) {
+            final Message msg = messages.get(i);
+            final RoutingContext ctx = contexts.get(i);
+            futures.add(executor.submit(() -> postOffice.route(msg, ctx, false, rejectDuplicates, null)));
+         }
+         RoutingStatus s0 = futures.get(0).get(15, TimeUnit.SECONDS);
+         RoutingStatus s1 = futures.get(1).get(15, TimeUnit.SECONDS);
+
+         if (rejectDuplicates) {
+            int okCount = 0;
+            int dupCount = 0;
+            for (int i = 0; i < 2; i++) {
+               RoutingStatus status = (i == 0) ? s0 : s1;
+               if (status == RoutingStatus.DUPLICATED_ID) {
+                  dupCount++;
+                  verify(messages.get(i)).usageDown();
+                  assertNull(contexts.get(i).getTransaction());
+               } else {
+                  assertEquals(RoutingStatus.OK, status);
+                  okCount++;
+                  verify(messages.get(i), never()).usageDown();
+                  assertNotNull(contexts.get(i).getTransaction());
+               }
+            }
+            assertEquals(1, okCount);
+            assertEquals(1, dupCount);
+            assertEquals(1, routedCount.get());
+         } else {
+            assertEquals(RoutingStatus.OK, s0);
+            assertEquals(RoutingStatus.OK, s1);
+            verify(messages.get(0), never()).usageDown();
+            verify(messages.get(1), never()).usageDown();
+            int startedTxCount = (contexts.get(0).getTransaction() != null ? 1 : 0) + (contexts.get(1).getTransaction() != null ? 1 : 0);
+            assertEquals(1, startedTxCount, "Only the atomicVerify winner should start a transaction when rejectDuplicates is false");
+            assertEquals(2, routedCount.get());
+         }
+      } finally {
+         executor.shutdownNow();
+         assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+      }
    }
 }
