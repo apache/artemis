@@ -26,7 +26,7 @@ import org.apache.activemq.artemis.cli.commands.tools.xml.XmlDataImporter;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 
-@Command(name = "data", description = "use 'help data' for sub commands list", subcommands = {RecoverMessages.class, PrintData.class, XmlDataExporter.class, XmlDataImporter.class, DecodeJournal.class, EncodeJournal.class, CompactJournal.class})
+@Command(name = "data", description = "use 'help data' for sub commands list", subcommands = {RecoverMessages.class, PrintData.class, PrintSchema.class, XmlDataExporter.class, XmlDataImporter.class, DecodeJournal.class, EncodeJournal.class, CompactJournal.class})
 public class DataGroup implements Runnable {
 
    CommandLine commandLine;

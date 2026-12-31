@@ -412,6 +412,8 @@ public class ConfigurationImpl extends javax.security.auth.login.Configuration i
 
    private StoreConfiguration storeConfiguration;
 
+   private boolean databaseStorage = false;
+
    protected boolean populateValidatedUser = ActiveMQDefaultConfiguration.isDefaultPopulateValidatedUser();
 
    protected boolean rejectEmptyValidatedUser = ActiveMQDefaultConfiguration.isDefaultRejectEmptyValidatedUser();
@@ -936,9 +938,13 @@ public class ConfigurationImpl extends javax.security.auth.login.Configuration i
       beanUtils.getConvertUtils().register(new Converter() {
          @Override
          public <T> T convert(Class<T> type, Object value) {
-            //we only care about DATABASE type as it is the only one used
-            if (String.valueOf(StoreConfiguration.StoreType.DATABASE).equals(value)) {
+            //we only care about DATABASE and NEW_DATABASE types
+            if (StoreConfiguration.StoreType.DATABASE.toString().equals(value)) {
                return (T) new DatabaseStorageConfiguration();
+            } else if (StoreConfiguration.StoreType.NEW_DATABASE.toString().equals(value)) {
+               DatabaseStorageConfiguration config = new DatabaseStorageConfiguration();
+               config.setStoreType(StoreConfiguration.StoreType.NEW_DATABASE);
+               return (T) config;
             }
             throw ActiveMQMessageBundle.BUNDLE.unsupportedStorePropertyType();
          }
@@ -2826,6 +2832,12 @@ public class ConfigurationImpl extends javax.security.auth.login.Configuration i
          sb.append("bindingsTableName=").append(dsc.getBindingsTableName()).append(",");
          sb.append("largeMessageTableName=").append(dsc.getLargeMessageTableName()).append(",");
          sb.append("pageStoreTableName=").append(dsc.getPageStoreTableName()).append(",");
+         sb.append("referencesTableName=").append(dsc.getReferencesTableName()).append(",");
+         sb.append("addressTableName=").append(dsc.getAddressTableName()).append(",");
+         sb.append("queueTableName=").append(dsc.getQueueTableName()).append(",");
+         sb.append("brokerDataTableName=").append(dsc.getBrokerDataTableName()).append(",");
+         sb.append("configDataTableName=").append(dsc.getConfigDataTableName()).append(",");
+         sb.append("preparedTXTableName=").append(dsc.getPreparedTXTableName()).append(",");
       } else {
          sb.append("journalDirectory=").append(journalDirectory).append(",");
          sb.append("bindingsDirectory=").append(bindingsDirectory).append(",");
@@ -2966,6 +2978,17 @@ public class ConfigurationImpl extends javax.security.auth.login.Configuration i
    @Override
    public ConfigurationImpl setStoreConfiguration(StoreConfiguration storeConfiguration) {
       this.storeConfiguration = storeConfiguration;
+      return this;
+   }
+
+   @Override
+   public boolean isDatabaseStorage() {
+      return databaseStorage;
+   }
+
+   @Override
+   public ConfigurationImpl setDatabaseStorage(boolean databaseStorage) {
+      this.databaseStorage = databaseStorage;
       return this;
    }
 

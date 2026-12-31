@@ -30,8 +30,10 @@ import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
 import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.core.config.Configuration;
+import org.apache.activemq.artemis.core.paging.PagingManager;
 import org.apache.activemq.artemis.core.paging.PagingStore;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageCursorProviderTestAccessor;
+import org.apache.activemq.artemis.core.paging.impl.PagingManagerImpl;
 import org.apache.activemq.artemis.core.paging.impl.PagingStoreFactoryNIO;
 import org.apache.activemq.artemis.core.paging.impl.PagingStoreImpl;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
@@ -74,8 +76,10 @@ public class PageCleanupCurrentPageTest extends ActiveMQTestBase {
 
       server = new ActiveMQServerImpl(config, ManagementFactory.getPlatformMBeanServer(), new ActiveMQSecurityManagerImpl()) {
          @Override
-         protected PagingStoreFactoryNIO getPagingStoreFactory() {
-            return new PagingStoreFactoryNIO(getStorageManager(), getConfiguration().getPagingLocation(), getConfiguration().getJournalBufferTimeout_NIO(), getScheduledPool(), getExecutorFactory(), getConfiguration().isJournalSyncNonTransactional(), null) {
+         public PagingManager createPagingManager() throws Exception {
+            PagingManagerImpl manager = (PagingManagerImpl) super.createPagingManager();
+            PagingStoreFactoryNIO originalFactory = (PagingStoreFactoryNIO) manager.getPagingStoreFactory();
+            manager.replacePageStoreFactory(new PagingStoreFactoryNIO(originalFactory.getStorageManager(), originalFactory.getDirectory(), originalFactory.getSyncTimeout(), originalFactory.getScheduledExecutor(), originalFactory.getExecutorFactory(), originalFactory.isSyncNonTransactional(), originalFactory.getCritialErrorListener()) {
                @Override
                public synchronized PagingStore newStore(SimpleString address, AddressSettings settings) {
                   return new PagingStoreImpl(address, getScheduledExecutor(), config.getJournalBufferTimeout_NIO(), getPagingManager(), getStorageManager(), null, this, address, settings, getExecutorFactory().getExecutor(), isSyncNonTransactional()) {
@@ -89,7 +93,8 @@ public class PageCleanupCurrentPageTest extends ActiveMQTestBase {
                      }
                   };
                }
-            };
+            });
+            return manager;
          }
       };
       addServer(server);
