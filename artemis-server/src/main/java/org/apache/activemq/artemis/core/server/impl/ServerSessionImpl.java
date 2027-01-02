@@ -398,6 +398,19 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
       return consumers.remove(consumerID) != null;
    }
 
+   /**
+    * {@inheritDoc}
+    * <p>
+    * The match is by reference: {@link ServerConsumer} does not override {@link Object#equals(Object)}, so the
+    * two-argument {@link java.util.concurrent.ConcurrentHashMap#remove(Object, Object)} compares identities. That is
+    * what makes this safe when a replacement consumer has already taken over the ID. Giving {@code ServerConsumer} an
+    * ID-based {@code equals} would silently break that.
+    */
+   @Override
+   public boolean removeConsumer(final long consumerID, final ServerConsumer consumer) throws Exception {
+      return consumers.remove(consumerID, consumer);
+   }
+
    protected void doClose(final boolean failed) throws Exception {
       blockedRunnables.cancel();
 

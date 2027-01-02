@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 import io.netty.handler.codec.mqtt.MqttMessageType;
 import io.netty.handler.codec.mqtt.MqttPublishMessage;
@@ -30,6 +31,7 @@ import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.utils.Wait;
 import org.eclipse.paho.mqttv5.client.MqttClient;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptionsBuilder;
+import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.eclipse.paho.mqttv5.common.MqttSubscription;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -177,6 +179,44 @@ public class SubscriptionTeardownPacketIdTest extends MQTT5TestSupport {
       disconnect(subscriber, publisher);
    }
 
+   /**
+    * The replacement consumer created when a re-subscribe flips the no-local option deliberately reuses the original
+    * consumer ID so the persisted packet ID correlations stay valid. That consumer has to remain registered on the
+    * session, otherwise the acknowledgement for the redelivered message cannot locate it, the broker answers with
+    * "packet identifier not found", and the delivery stays unacknowledged forever.
+    */
+   @Test
+   @Timeout(DEFAULT_TIMEOUT_SEC)
+   public void testAcknowledgementSucceedsAfterConsumerReplacement() throws Exception {
+      final String topic = "teardown/replace-ack";
+      final List<Integer> arrived = Collections.synchronizedList(new ArrayList<>());
+
+      MqttClient subscriber = connectSubscriber(message -> arrived.add(message.getId()));
+      MqttClient publisher = connectPublisher();
+
+      MqttSubscription subscription = new MqttSubscription(topic, AT_LEAST_ONCE);
+      subscription.setNoLocal(false);
+      subscriber.subscribe(new MqttSubscription[]{subscription});
+
+      publisher.publish(topic, RandomUtil.randomBytes(), AT_LEAST_ONCE, false);
+      Wait.assertEquals(1, this::correlationCount, 10000, 25);
+      Wait.assertEquals(1, arrived::size, 10000, 25);
+
+      // flipping no-local makes the broker replace the consumer on the very same subscription queue
+      MqttSubscription replacement = new MqttSubscription(topic, AT_LEAST_ONCE);
+      replacement.setNoLocal(true);
+      subscriber.subscribe(new MqttSubscription[]{replacement});
+
+      // the cancelled message is redelivered through the replacement consumer using the packet ID the client holds
+      Wait.assertEquals(2, arrived::size, 10000, 25);
+
+      subscriber.messageArrivedComplete(arrived.get(1), AT_LEAST_ONCE);
+
+      Wait.assertEquals(0, this::correlationCount, 10000, 25);
+
+      disconnect(subscriber, publisher);
+   }
+
    private interface PublishObserver {
       void accept(String topicName, int packetId, boolean dup);
    }
@@ -198,8 +238,23 @@ public class SubscriptionTeardownPacketIdTest extends MQTT5TestSupport {
     * Connects with manual acknowledgements so that deliveries stay in flight for the duration of the test.
     */
    private MqttClient connectSubscriber() throws Exception {
+      return connectSubscriber(null);
+   }
+
+   /**
+    * @param onMessage invoked for every message delivered to the client, or {@code null} to ignore deliveries
+    */
+   private MqttClient connectSubscriber(Consumer<MqttMessage> onMessage) throws Exception {
       MqttClient subscriber = createPahoClient(SUBSCRIBER_CLIENT_ID);
       subscriber.setManualAcks(true);
+      if (onMessage != null) {
+         subscriber.setCallback(new DefaultMqttCallback() {
+            @Override
+            public void messageArrived(String topic, MqttMessage message) {
+               onMessage.accept(message);
+            }
+         });
+      }
       subscriber.connect(new MqttConnectionOptionsBuilder().cleanStart(false).sessionExpiryInterval(300L).build());
       return subscriber;
    }
